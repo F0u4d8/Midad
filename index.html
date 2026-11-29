@@ -5,8 +5,11 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Midad</title>
     <style>
+      /* pdf.js CSS sets `:root { color-scheme: light dark }`, which turns default text white
+         in macOS dark mode. Light only until themes land (brick 9). */
+      :root { color-scheme: light !important; }
       html, body { margin: 0; height: 100%; background: #fff; }
-      body { display: flex; flex-direction: column; font: 13px system-ui, sans-serif; }
+      body { display: flex; flex-direction: column; font: 13px system-ui, sans-serif; color: #1f1f1f; }
       #main { flex: 1; min-height: 0; display: flex; }
       /* native resize grip (bottom-right corner) instead of a custom splitter */
       #editor { width: 50%; min-width: 240px; max-width: 85%; resize: horizontal; overflow: hidden;
