@@ -1,4 +1,5 @@
 mod lsp;
+mod plugins;
 mod synctex;
 
 use serde::Serialize;
@@ -10,7 +11,11 @@ use std::{
     time::{Instant, SystemTime},
 };
 use synctex::{Spot, Synctex};
-use tauri::{ipc::Response, State};
+use tauri::{
+    ipc::Response,
+    menu::{Menu, MenuItem, Submenu},
+    AppHandle, Emitter, Manager, State,
+};
 use tokio::{process::Command, sync::oneshot};
 
 #[tauri::command]
@@ -133,6 +138,40 @@ fn synctex_view(pdf: String, file: String, line: u32, cache: State<'_, SyncCache
     Ok(load_synctex(&pdf, &cache)?.view(Path::new(&file), line))
 }
 
+#[tauri::command]
+fn plugin_info(plugins: State<'_, plugins::Plugins>) -> plugins::Info {
+    plugins.info()
+}
+
+/// Async so a slow plugin (max 1 s) never blocks the UI thread.
+#[tauri::command]
+async fn plugin_emit(event: String, data: serde_json::Value, plugins: State<'_, plugins::Plugins>) -> Result<Vec<String>, String> {
+    plugins.emit(&event, data)
+}
+
+#[tauri::command]
+async fn plugin_run(name: String, ctx: serde_json::Value, plugins: State<'_, plugins::Plugins>) -> Result<Option<String>, String> {
+    plugins.run(&name, ctx)
+}
+
+/// Native menu: the platform default (Edit menu keeps copy/paste working) + a Plugins menu.
+fn plugin_menu(app: &AppHandle, commands: &[plugins::Command]) -> tauri::Result<()> {
+    let menu = Menu::default(app)?;
+    if !commands.is_empty() {
+        let sub = Submenu::new(app, "Plugins", true)?;
+        for c in commands {
+            let id = format!("plugin:{}", c.name);
+            // a malformed shortcut from a plugin drops the shortcut, not the menu item
+            let item = MenuItem::with_id(app, &id, &c.name, true, c.key.as_deref())
+                .or_else(|_| MenuItem::with_id(app, &id, &c.name, true, None::<&str>))?;
+            sub.append(&item)?;
+        }
+        menu.append(&sub)?;
+    }
+    app.set_menu(menu)?;
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -140,6 +179,25 @@ pub fn run() {
         .manage(Builds::default())
         .manage(SyncCache::default())
         .manage(lsp::Lsp::default())
+        .setup(|app| {
+            // User plugins: ~/Library/Application Support/org.midad.app/{init.lua,plugins/}
+            let dir = app.path().app_config_dir().ok();
+            if let Some(d) = &dir {
+                let _ = fs::create_dir_all(d.join("plugins")); // so users can find where to put them
+            }
+            let handle = app.handle().clone();
+            let plugins = plugins::Plugins::load(dir.as_deref(), Box::new(move |ev, v| {
+                let _ = handle.emit(ev, v);
+            }));
+            plugin_menu(app.handle(), &plugins.commands())?;
+            app.manage(plugins);
+            Ok(())
+        })
+        .on_menu_event(|app, e| {
+            if let Some(name) = e.id().as_ref().strip_prefix("plugin:") {
+                let _ = app.emit("plugin:command", name);
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             read_file,
             read_bytes,
@@ -147,7 +205,10 @@ pub fn run() {
             build,
             synctex_edit,
             synctex_view,
-            lsp::lsp_send
+            lsp::lsp_send,
+            plugin_info,
+            plugin_emit,
+            plugin_run
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

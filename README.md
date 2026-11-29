@@ -1,6 +1,6 @@
 # Midad (مداد)
 
-A light, fast, open-source LaTeX editor. Rust core (Tauri), CodeMirror 6 editor, Lua plugins (planned).
+A light, fast, open-source LaTeX editor. Rust core (Tauri), CodeMirror 6 editor, Lua plugins.
 
 ## Develop
 
@@ -16,6 +16,10 @@ cd src-tauri && cargo test
 Shortcuts: `⌘O` open, `⌘S` save, `⌘B` build. Edits autosave after 1 s and every save rebuilds the PDF (a running build is cancelled). Errors and warnings show as squiggles with gutter markers (`F8` next problem, `⌘⇧M` problem list). Click the status bar for the full build log. `⌘`-click in the PDF jumps to the source line; `⌘J` shows the cursor line in the PDF (SyncTeX).
 
 Language features (texlab): completion for commands, environments, `\ref` labels and `\cite` keys; hover docs; undefined-reference warnings; `F12` go to definition, `Shift-F12` find references, `F2` rename label, `Shift-Alt-F` format.
+
+## Plugins
+
+Midad is extended with sandboxed Lua 5.4 plugins: commands in a native **Plugins** menu, completion snippets, status bar items and editor events. Word count, LaTeX snippets and Bold/Italic wrapping are themselves plugins ([`plugins/`](plugins)). See [docs/plugins.md](docs/plugins.md).
 
 ## License
 

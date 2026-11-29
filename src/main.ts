@@ -19,6 +19,7 @@ import { bidiLines } from "./bidi";
 import { isFile, parseLog, type Problem } from "./diagnostics";
 import type { Spot } from "./pdf";
 import type { LspDiagnostic } from "./lsp";
+import { emitPlugin, pluginSnippets, runPluginCommand, startPlugins } from "./plugins";
 
 // basicSetup minus drawSelection/rectangularSelection/crosshairCursor:
 // the OS draws the caret and selection, so bidi selection and cursor feel native.
@@ -41,6 +42,9 @@ let root: string | null = null; // main document that gets built (may differ whe
 let pdfPath: string | null = null;
 let buildProblems: Problem[] = []; // from the last build (brick 3)
 let lspDiags: LspDiagnostic[] = []; // from texlab, for the open file
+const pluginStatus = new Map<string, string>(); // midad.status(id, text)
+let notice = ""; // midad.notify / plugin errors, shown briefly
+let noticeTimer: number | undefined;
 let dirty = false;
 let error = "";
 let timer: number | undefined;
@@ -59,6 +63,7 @@ const extensions = [
   StreamLanguage.define(stex),
   EditorView.lineWrapping,
   bidiLines, // Arabic lines flow RTL, LaTeX lines LTR
+  pluginSnippets,
   EditorView.updateListener.of((u) => {
     if (!u.docChanged) return;
     dirty = true;
@@ -76,7 +81,8 @@ const view = new EditorView({
 function render() {
   const name = path?.split(/[\\/]/).pop() ?? "Untitled";
   document.title = `${dirty ? "● " : ""}${name} — Midad`;
-  statusEl.textContent = error || [path ?? "Untitled — ⌘S to choose where to save", buildMsg].filter(Boolean).join("  ·  ");
+  statusEl.textContent = error ||
+    [path ?? "Untitled — ⌘S to choose where to save", buildMsg, ...pluginStatus.values(), notice].filter(Boolean).join("  ·  ");
   statusEl.classList.toggle("error", !!error);
 }
 
@@ -92,9 +98,11 @@ async function save(ask = false) {
   if (!dirty) return;
   dirty = false; // edits made while writing set it back to true
   try {
-    await invoke("write_file", { path, contents: view.state.doc.toString() });
+    const text = view.state.doc.toString();
+    await invoke("write_file", { path, contents: text });
     error = "";
     build();
+    emit("save", { path, text });
   } catch (e) {
     dirty = true;
     error = `Save failed: ${e}`;
@@ -128,6 +136,7 @@ async function openPath(p: string, line?: number, buildAfter = true) {
     if (/\\documentclass/.test(text) || !root) root = p;
     if (line) goToLine(line);
     if (buildAfter) build();
+    emit("open", { path: p, text });
   } catch (e) {
     error = `Open failed: ${e}`;
   }
@@ -188,12 +197,51 @@ async function build() {
     } else {
       buildMsg = "Build failed: " + (b.log.split("\n").find((l) => /error/i.test(l)) ?? "see log");
     }
+    emit("build", { ok: b.ok, ms: b.ms, pdf: b.pdf });
   } catch (e) {
     if (e === "cancelled") return; // a newer build owns the status now
     buildMsg = `Build failed: ${e}`;
   }
   render();
 }
+
+function flash(text: string) {
+  notice = text;
+  clearTimeout(noticeTimer);
+  noticeTimer = setTimeout(() => ((notice = ""), render()), 5000);
+  render();
+}
+
+/** Run plugin handlers; their errors show in the status bar instead of breaking anything. */
+function emit(event: "open" | "save" | "build", data: unknown) {
+  emitPlugin(event, data)
+    .then((errors) => errors.length && flash(`Plugin error: ${errors[0]}`))
+    .catch((e) => flash(`Plugin error: ${e}`));
+}
+
+/** Plugins menu item: pass the selection to Lua; a returned string replaces it. */
+async function runCommand(name: string) {
+  const sel = view.state.selection.main;
+  const ctx = {
+    path,
+    text: view.state.doc.toString(),
+    line: view.state.doc.lineAt(sel.head).number,
+    selection: { from: sel.from, to: sel.to, text: view.state.sliceDoc(sel.from, sel.to) },
+  };
+  try {
+    const out = await runPluginCommand(name, ctx);
+    if (typeof out === "string") view.dispatch(view.state.replaceSelection(out));
+  } catch (e) {
+    flash(`${name}: ${e}`);
+  }
+  view.focus();
+}
+
+startPlugins({
+  status: (id, text) => (text ? pluginStatus.set(id, text) : pluginStatus.delete(id), render()),
+  notify: flash,
+  command: runCommand,
+}).then((errors) => errors.length && flash(errors.join("; ")));
 
 const LSP_SEVERITY = ["error", "error", "warning", "info", "hint"] as const;
 
