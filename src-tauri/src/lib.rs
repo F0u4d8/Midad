@@ -1,5 +1,14 @@
+mod synctex;
+
 use serde::Serialize;
-use std::{fs, io::Write, path::Path, sync::Mutex, time::Instant};
+use std::{
+    fs,
+    io::{Read, Write},
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+    time::{Instant, SystemTime},
+};
+use synctex::{Spot, Synctex};
 use tauri::{ipc::Response, State};
 use tokio::{process::Command, sync::oneshot};
 
@@ -80,12 +89,63 @@ async fn build(path: String, builds: State<'_, Builds>) -> Result<Build, String>
     }
 }
 
+/// Parsed SyncTeX for the last PDF, reused until the file changes (i.e. the next build).
+#[derive(Default)]
+struct SyncCache(Mutex<Option<(PathBuf, SystemTime, Arc<Synctex>)>>);
+
+fn load_synctex(pdf: &str, cache: &SyncCache) -> Result<Arc<Synctex>, String> {
+    let path = Path::new(pdf).with_extension("synctex.gz");
+    let mtime = fs::metadata(&path).and_then(|m| m.modified()).map_err(|e| e.to_string())?;
+    let mut slot = cache.0.lock().unwrap();
+    if let Some((p, t, s)) = slot.as_ref() {
+        if *p == path && *t == mtime {
+            return Ok(s.clone());
+        }
+    }
+    let mut text = String::new();
+    flate2::read::GzDecoder::new(fs::File::open(&path).map_err(|e| e.to_string())?)
+        .read_to_string(&mut text)
+        .map_err(|e| e.to_string())?;
+    let s = Arc::new(Synctex::parse(&text));
+    *slot = Some((path, mtime, s.clone()));
+    Ok(s)
+}
+
+#[derive(Serialize)]
+struct Edit {
+    file: String,
+    line: u32,
+}
+
+/// PDF click (points, top-left origin) -> source file + line.
+#[tauri::command]
+fn synctex_edit(pdf: String, page: u32, x: f64, y: f64, cache: State<'_, SyncCache>) -> Result<Option<Edit>, String> {
+    Ok(load_synctex(&pdf, &cache)?.edit(page, x, y).map(|(file, line)| Edit {
+        file: file.canonicalize().unwrap_or(file).to_string_lossy().into_owned(),
+        line,
+    }))
+}
+
+/// Source line -> typeset line box in the PDF.
+#[tauri::command]
+fn synctex_view(pdf: String, file: String, line: u32, cache: State<'_, SyncCache>) -> Result<Option<Spot>, String> {
+    Ok(load_synctex(&pdf, &cache)?.view(Path::new(&file), line))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(Builds::default())
-        .invoke_handler(tauri::generate_handler![read_file, read_bytes, write_file, build])
+        .manage(SyncCache::default())
+        .invoke_handler(tauri::generate_handler![
+            read_file,
+            read_bytes,
+            write_file,
+            build,
+            synctex_edit,
+            synctex_view
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

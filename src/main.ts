@@ -17,6 +17,7 @@ import { lintGutter, lintKeymap, setDiagnostics, type Diagnostic } from "@codemi
 import { stex } from "@codemirror/legacy-modes/mode/stex";
 import { bidiLines } from "./bidi";
 import { isFile, parseLog, type Problem } from "./diagnostics";
+import type { Spot } from "./pdf";
 
 // basicSetup minus drawSelection/rectangularSelection/crosshairCursor:
 // the OS draws the caret and selection, so bidi selection and cursor feel native.
@@ -34,7 +35,9 @@ const AUTOSAVE_MS = 1000;
 const statusEl = document.querySelector<HTMLElement>("#status")!;
 const logEl = document.querySelector<HTMLElement>("#log")!;
 
-let path: string | null = null;
+let path: string | null = null; // file in the editor
+let root: string | null = null; // main document that gets built (may differ when editing an \input file)
+let pdfPath: string | null = null;
 let dirty = false;
 let error = "";
 let timer: number | undefined;
@@ -47,6 +50,7 @@ const extensions = [
     { key: "Mod-o", run: () => (openFile(), true) },
     { key: "Mod-s", run: () => (save(true), true) },
     { key: "Mod-b", run: () => (build(), true) },
+    { key: "Mod-j", run: () => (syncToPdf(), true) },
   ]),
   setup,
   StreamLanguage.define(stex),
@@ -80,6 +84,7 @@ async function save(ask = false) {
     if (!ask) return;
     path = await saveDialog({ filters: [{ name: "LaTeX", extensions: ["tex"] }] });
     if (!path) return render();
+    root ??= path;
   }
   if (!dirty) return;
   dirty = false; // edits made while writing set it back to true
@@ -95,41 +100,78 @@ async function save(ask = false) {
 }
 
 async function openFile() {
-  await save();
   const picked = await open({
     filters: [{ name: "LaTeX", extensions: ["tex", "bib", "sty", "cls"] }],
   });
-  if (!picked) return;
+  if (picked) await openPath(picked);
+}
+
+async function openPath(p: string, line?: number, buildAfter = true) {
+  await save();
   try {
-    const text = await invoke<string>("read_file", { path: picked });
+    const text = await invoke<string>("read_file", { path: p });
     view.setState(EditorState.create({ doc: text, extensions }));
-    path = picked;
+    path = p;
     dirty = false;
     error = "";
-    build();
+    // The main document is the last opened file with \documentclass; \input parts build through it.
+    // ponytail: no "% !TEX root = main.tex" comment yet; add it if people open a part before its main file.
+    if (/\\documentclass/.test(text) || !root) root = p;
+    if (line) goToLine(line);
+    if (buildAfter) build();
   } catch (e) {
     error = `Open failed: ${e}`;
   }
   render();
 }
 
+function goToLine(n: number) {
+  const line = view.state.doc.line(Math.min(Math.max(n, 1), view.state.doc.lines));
+  view.dispatch({ selection: { anchor: line.from }, effects: EditorView.scrollIntoView(line.from, { y: "center" }) });
+  view.focus();
+}
+
+/** ⌘-click in the PDF: open the source file at that line. */
+async function syncFromPdf(page: number, x: number, y: number) {
+  if (!pdfPath) return;
+  const hit = await invoke<{ file: string; line: number } | null>("synctex_edit", { pdf: pdfPath, page, x, y });
+  if (!hit) return;
+  if (hit.file === path) goToLine(hit.line);
+  else await openPath(hit.file, hit.line, false);
+}
+
+/** ⌘J: show the cursor's line in the PDF. */
+async function syncToPdf() {
+  if (!pdfPath || !path) return;
+  const line = view.state.doc.lineAt(view.state.selection.main.head).number;
+  try {
+    const spot = await invoke<Spot | null>("synctex_view", { pdf: pdfPath, file: path, line });
+    if (spot) (await import("./pdf")).reveal(spot);
+  } catch (e) {
+    buildMsg = `Sync failed: ${e}`;
+    render();
+  }
+}
+
 // Every save triggers a build; the Rust side kills any build still running.
 async function build() {
-  const built = path;
+  const built = root;
   if (!built?.endsWith(".tex")) return;
   buildMsg = "Building…";
   render();
   try {
     const b = await invoke<Build>("build", { path: built });
-    if (path !== built) return; // user switched files mid-build
+    if (root !== built) return; // user switched documents mid-build
     logEl.textContent = b.log;
     const problems = parseLog(b.log);
-    showProblems(problems.filter((p) => isFile(built, p.file)));
+    showProblems(problems.filter((p) => path && isFile(path, p.file)));
     const err = problems.find((p) => p.severity === "error");
     const warnings = problems.filter((p) => p.severity === "warning").length;
     if (b.ok) {
-      const { showPdf } = await import("./pdf"); // pdf.js loads on first build, not at startup
+      const { showPdf, onSyncClick } = await import("./pdf"); // pdf.js loads on first build, not at startup
       await showPdf(await invoke<ArrayBuffer>("read_bytes", { path: b.pdf }));
+      onSyncClick(syncFromPdf);
+      pdfPath = b.pdf;
       buildMsg = `Built in ${(b.ms / 1000).toFixed(1)}s` + (warnings ? ` · ${warnings} warning${warnings > 1 ? "s" : ""}` : "");
     } else if (err) {
       buildMsg = `Error in ${err.file}:${err.line}: ${err.message} ${err.token ?? ""}`;

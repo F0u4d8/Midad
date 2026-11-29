@@ -18,6 +18,9 @@
       #editor .cm-scroller { font: 14px/1.6 ui-monospace, Menlo, monospace; }
       #preview { flex: 1; min-width: 0; position: relative; background: #e8e8ea; }
       #pdf { position: absolute; inset: 0; overflow: auto; } /* pdf.js requires an absolute container */
+      .sync-flash { position: absolute; z-index: 10; pointer-events: none; border-radius: 2px;
+                    background: rgba(255, 196, 0, .45); animation: sync-fade 1.5s ease-out forwards; }
+      @keyframes sync-fade { 60% { opacity: 1; } 100% { opacity: 0; } }
       #log { position: absolute; inset: auto 0 0 0; max-height: 45%; margin: 0; overflow: auto;
              padding: 8px 10px; background: #1e1e1e; color: #ddd; font: 12px/1.5 ui-monospace, Menlo, monospace;
              white-space: pre-wrap; }
