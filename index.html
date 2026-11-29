@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Midad</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: #fff; }
+      body { display: flex; flex-direction: column; font: 13px system-ui, sans-serif; }
+      #editor { flex: 1; min-height: 0; }
+      #editor .cm-editor { height: 100%; }
+      #editor .cm-scroller { font: 14px/1.6 ui-monospace, Menlo, monospace; }
+      #status { padding: 3px 10px; border-top: 1px solid #ddd; color: #666;
+                white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      #status.error { color: #b00020; }
+    </style>
+    <script type="module" src="/src/main.ts"></script>
+  </head>
+  <body>
+    <div id="editor"></div>
+    <div id="status"></div>
+  </body>
+</html>
