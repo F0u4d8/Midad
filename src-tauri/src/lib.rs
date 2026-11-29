@@ -1,3 +1,4 @@
+mod lsp;
 mod synctex;
 
 use serde::Serialize;
@@ -138,13 +139,15 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(Builds::default())
         .manage(SyncCache::default())
+        .manage(lsp::Lsp::default())
         .invoke_handler(tauri::generate_handler![
             read_file,
             read_bytes,
             write_file,
             build,
             synctex_edit,
-            synctex_view
+            synctex_view,
+            lsp::lsp_send
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

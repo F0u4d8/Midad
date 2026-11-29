@@ -4,7 +4,7 @@ A light, fast, open-source LaTeX editor. Rust core (Tauri), CodeMirror 6 editor,
 
 ## Develop
 
-Prerequisites: [Rust](https://rustup.rs), Node 20+, and for compiling documents [Tectonic](https://tectonic-typesetting.github.io) or TeX Live.
+Prerequisites: [Rust](https://rustup.rs), Node 20+, [Tectonic](https://tectonic-typesetting.github.io) to compile, and [texlab](https://github.com/latex-lsp/texlab) for completion and checks (`brew install tectonic texlab`).
 
 ```sh
 npm install
@@ -14,6 +14,8 @@ cd src-tauri && cargo test
 ```
 
 Shortcuts: `⌘O` open, `⌘S` save, `⌘B` build. Edits autosave after 1 s and every save rebuilds the PDF (a running build is cancelled). Errors and warnings show as squiggles with gutter markers (`F8` next problem, `⌘⇧M` problem list). Click the status bar for the full build log. `⌘`-click in the PDF jumps to the source line; `⌘J` shows the cursor line in the PDF (SyncTeX).
+
+Language features (texlab): completion for commands, environments, `\ref` labels and `\cite` keys; hover docs; undefined-reference warnings; `F12` go to definition, `Shift-F12` find references, `F2` rename label, `Shift-Alt-F` format.
 
 ## License
 

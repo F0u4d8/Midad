@@ -18,6 +18,7 @@ import { stex } from "@codemirror/legacy-modes/mode/stex";
 import { bidiLines } from "./bidi";
 import { isFile, parseLog, type Problem } from "./diagnostics";
 import type { Spot } from "./pdf";
+import type { LspDiagnostic } from "./lsp";
 
 // basicSetup minus drawSelection/rectangularSelection/crosshairCursor:
 // the OS draws the caret and selection, so bidi selection and cursor feel native.
@@ -38,6 +39,8 @@ const logEl = document.querySelector<HTMLElement>("#log")!;
 let path: string | null = null; // file in the editor
 let root: string | null = null; // main document that gets built (may differ when editing an \input file)
 let pdfPath: string | null = null;
+let buildProblems: Problem[] = []; // from the last build (brick 3)
+let lspDiags: LspDiagnostic[] = []; // from texlab, for the open file
 let dirty = false;
 let error = "";
 let timer: number | undefined;
@@ -110,7 +113,13 @@ async function openPath(p: string, line?: number, buildAfter = true) {
   await save();
   try {
     const text = await invoke<string>("read_file", { path: p });
-    view.setState(EditorState.create({ doc: text, extensions }));
+    const { texlab } = await import("./lsp"); // texlab starts with the first opened file
+    buildProblems = [];
+    lspDiags = [];
+    view.setState(EditorState.create({
+      doc: text,
+      extensions: [extensions, await texlab(p, (d) => ((lspDiags = d), refreshDiagnostics()))],
+    }));
     path = p;
     dirty = false;
     error = "";
@@ -164,7 +173,8 @@ async function build() {
     if (root !== built) return; // user switched documents mid-build
     logEl.textContent = b.log;
     const problems = parseLog(b.log);
-    showProblems(problems.filter((p) => path && isFile(path, p.file)));
+    buildProblems = problems.filter((p) => path && isFile(path, p.file));
+    refreshDiagnostics();
     const err = problems.find((p) => p.severity === "error");
     const warnings = problems.filter((p) => p.severity === "warning").length;
     if (b.ok) {
@@ -185,11 +195,24 @@ async function build() {
   render();
 }
 
-/** Squiggles + gutter markers. Underlines just the culprit command when TeX told us which one. */
-// ponytail: line numbers are from the last saved build; edits typed since then can shift them slightly.
-function showProblems(problems: Problem[]) {
+const LSP_SEVERITY = ["error", "error", "warning", "info", "hint"] as const;
+
+/**
+ * Squiggles + gutter markers from both sources: build errors and texlab (undefined refs, syntax...).
+ * Build errors underline just the culprit command when TeX told us which one.
+ */
+// ponytail: build line numbers are from the last saved build; edits typed since can shift them slightly.
+function refreshDiagnostics() {
   const doc = view.state.doc;
-  const diagnostics: Diagnostic[] = problems.map((p) => {
+  const pos = ({ line, character }: { line: number; character: number }) => {
+    const l = doc.line(Math.min(line + 1, doc.lines));
+    return Math.min(l.from + character, l.to);
+  };
+  const fromLsp: Diagnostic[] = lspDiags.map((d) => {
+    const from = pos(d.range.start);
+    return { from, to: Math.max(from, pos(d.range.end)), severity: LSP_SEVERITY[d.severity ?? 1], message: d.message, source: "texlab" };
+  });
+  const fromBuild: Diagnostic[] = buildProblems.map((p) => {
     const line = doc.line(Math.min(Math.max(p.line, 1), doc.lines));
     const at = p.token ? line.text.lastIndexOf(p.token) : -1;
     return {
@@ -199,7 +222,7 @@ function showProblems(problems: Problem[]) {
       message: p.token ? `${p.message}: ${p.token}` : p.message,
     };
   });
-  view.dispatch(setDiagnostics(view.state, diagnostics));
+  view.dispatch(setDiagnostics(view.state, [...fromBuild, ...fromLsp]));
 }
 
 statusEl.addEventListener("click", () => (logEl.hidden = !logEl.hidden));
