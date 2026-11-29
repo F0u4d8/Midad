@@ -28,16 +28,21 @@ const setup = [
 
 const AUTOSAVE_MS = 1000;
 const statusEl = document.querySelector<HTMLElement>("#status")!;
+const logEl = document.querySelector<HTMLElement>("#log")!;
 
 let path: string | null = null;
 let dirty = false;
 let error = "";
 let timer: number | undefined;
+let buildMsg = "";
+
+type Build = { ok: boolean; pdf: string; log: string; ms: number };
 
 const extensions = [
   keymap.of([
     { key: "Mod-o", run: () => (openFile(), true) },
     { key: "Mod-s", run: () => (save(true), true) },
+    { key: "Mod-b", run: () => (build(), true) },
   ]),
   setup,
   StreamLanguage.define(stex),
@@ -60,7 +65,7 @@ const view = new EditorView({
 function render() {
   const name = path?.split(/[\\/]/).pop() ?? "Untitled";
   document.title = `${dirty ? "● " : ""}${name} — Midad`;
-  statusEl.textContent = error || (path ?? "Untitled — ⌘S to choose where to save");
+  statusEl.textContent = error || [path ?? "Untitled — ⌘S to choose where to save", buildMsg].filter(Boolean).join("  ·  ");
   statusEl.classList.toggle("error", !!error);
 }
 
@@ -77,6 +82,7 @@ async function save(ask = false) {
   try {
     await invoke("write_file", { path, contents: view.state.doc.toString() });
     error = "";
+    build();
   } catch (e) {
     dirty = true;
     error = `Save failed: ${e}`;
@@ -96,11 +102,36 @@ async function openFile() {
     path = picked;
     dirty = false;
     error = "";
+    build();
   } catch (e) {
     error = `Open failed: ${e}`;
   }
   render();
 }
+
+// Every save triggers a build; the Rust side kills any build still running.
+async function build() {
+  if (!path?.endsWith(".tex")) return;
+  buildMsg = "Building…";
+  render();
+  try {
+    const b = await invoke<Build>("build", { path });
+    logEl.textContent = b.log;
+    if (b.ok) {
+      const { showPdf } = await import("./pdf"); // pdf.js loads on first build, not at startup
+      await showPdf(await invoke<ArrayBuffer>("read_bytes", { path: b.pdf }));
+      buildMsg = `Built in ${(b.ms / 1000).toFixed(1)}s`;
+    } else {
+      buildMsg = "Build failed: " + (b.log.split("\n").find((l) => /error/i.test(l)) ?? "see log");
+    }
+  } catch (e) {
+    if (e === "cancelled") return; // a newer build owns the status now
+    buildMsg = `Build failed: ${e}`;
+  }
+  render();
+}
+
+statusEl.addEventListener("click", () => (logEl.hidden = !logEl.hidden));
 
 // Flush pending edits before the window closes.
 getCurrentWindow().onCloseRequested(() => save());

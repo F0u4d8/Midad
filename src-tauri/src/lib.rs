@@ -1,8 +1,17 @@
-use std::{fs, io::Write, path::Path};
+use serde::Serialize;
+use std::{fs, io::Write, path::Path, sync::Mutex, time::Instant};
+use tauri::{ipc::Response, State};
+use tokio::{process::Command, sync::oneshot};
 
 #[tauri::command]
 fn read_file(path: String) -> Result<String, String> {
     fs::read_to_string(&path).map_err(|e| e.to_string())
+}
+
+/// Raw bytes (the PDF) go to the frontend as an ArrayBuffer, not a JSON array.
+#[tauri::command]
+fn read_bytes(path: String) -> Result<Response, String> {
+    fs::read(&path).map(Response::new).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -23,11 +32,60 @@ fn atomic_write(path: &Path, data: &[u8]) -> std::io::Result<()> {
     fs::rename(&tmp, path)
 }
 
+/// Cancels the running build when a new one starts.
+#[derive(Default)]
+struct Builds(Mutex<Option<oneshot::Sender<()>>>);
+
+#[derive(Serialize)]
+struct Build {
+    ok: bool,
+    pdf: String,
+    log: String,
+    ms: u128,
+}
+
+/// Compile `path` with Tectonic (PDF + SyncTeX next to the source).
+/// Returns Err("cancelled") if a newer build replaced this one.
+// ponytail: Tectonic from PATH only; ship it as a Tauri sidecar for release builds and add latexmk when TeX Live support lands.
+#[tauri::command]
+async fn build(path: String, builds: State<'_, Builds>) -> Result<Build, String> {
+    let (cancel, cancelled) = oneshot::channel();
+    if let Some(old) = builds.0.lock().unwrap().replace(cancel) {
+        let _ = old.send(());
+    }
+
+    let start = Instant::now();
+    let child = Command::new("tectonic")
+        .args(["--synctex", "--chatter", "minimal"])
+        .arg(&path)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true) // dropping the future on cancel kills the process
+        .spawn()
+        .map_err(|e| format!("could not start tectonic: {e}"))?;
+
+    tokio::select! {
+        out = child.wait_with_output() => {
+            let out = out.map_err(|e| e.to_string())?;
+            let log = String::from_utf8_lossy(&out.stderr).into_owned()
+                + &String::from_utf8_lossy(&out.stdout);
+            Ok(Build {
+                ok: out.status.success(),
+                pdf: Path::new(&path).with_extension("pdf").to_string_lossy().into_owned(),
+                log,
+                ms: start.elapsed().as_millis(),
+            })
+        }
+        _ = cancelled => Err("cancelled".into()),
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![read_file, write_file])
+        .manage(Builds::default())
+        .invoke_handler(tauri::generate_handler![read_file, read_bytes, write_file, build])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

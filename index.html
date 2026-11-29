@@ -7,17 +7,31 @@
     <style>
       html, body { margin: 0; height: 100%; background: #fff; }
       body { display: flex; flex-direction: column; font: 13px system-ui, sans-serif; }
-      #editor { flex: 1; min-height: 0; }
+      #main { flex: 1; min-height: 0; display: flex; }
+      /* native resize grip (bottom-right corner) instead of a custom splitter */
+      #editor { width: 50%; min-width: 240px; max-width: 85%; resize: horizontal; overflow: hidden;
+                border-right: 1px solid #ddd; }
       #editor .cm-editor { height: 100%; }
       #editor .cm-scroller { font: 14px/1.6 ui-monospace, Menlo, monospace; }
-      #status { padding: 3px 10px; border-top: 1px solid #ddd; color: #666;
+      #preview { flex: 1; min-width: 0; position: relative; background: #e8e8ea; }
+      #pdf { position: absolute; inset: 0; overflow: auto; } /* pdf.js requires an absolute container */
+      #log { position: absolute; inset: auto 0 0 0; max-height: 45%; margin: 0; overflow: auto;
+             padding: 8px 10px; background: #1e1e1e; color: #ddd; font: 12px/1.5 ui-monospace, Menlo, monospace;
+             white-space: pre-wrap; }
+      #status { padding: 3px 10px; border-top: 1px solid #ddd; color: #666; cursor: default;
                 white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       #status.error { color: #b00020; }
     </style>
     <script type="module" src="/src/main.ts"></script>
   </head>
   <body>
-    <div id="editor"></div>
-    <div id="status"></div>
+    <div id="main">
+      <div id="editor"></div>
+      <div id="preview">
+        <div id="pdf"><div class="pdfViewer"></div></div>
+        <pre id="log" hidden></pre>
+      </div>
+    </div>
+    <div id="status" title="Click to show/hide the build log"></div>
   </body>
 </html>

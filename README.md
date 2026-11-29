@@ -13,7 +13,7 @@ node src/bidi.test.ts  # frontend check
 cd src-tauri && cargo test
 ```
 
-Shortcuts: `⌘O` open, `⌘S` save (edits also autosave after 1 s).
+Shortcuts: `⌘O` open, `⌘S` save, `⌘B` build. Edits autosave after 1 s and every save rebuilds the PDF (a running build is cancelled). Click the status bar to see the build log.
 
 ## License
 
