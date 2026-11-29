@@ -13,8 +13,10 @@ import {
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { searchKeymap, highlightSelectionMatches } from "@codemirror/search";
 import { autocompletion, completionKeymap, closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
+import { lintGutter, lintKeymap, setDiagnostics, type Diagnostic } from "@codemirror/lint";
 import { stex } from "@codemirror/legacy-modes/mode/stex";
 import { bidiLines } from "./bidi";
+import { isFile, parseLog, type Problem } from "./diagnostics";
 
 // basicSetup minus drawSelection/rectangularSelection/crosshairCursor:
 // the OS draws the caret and selection, so bidi selection and cursor feel native.
@@ -23,7 +25,9 @@ const setup = [
   lineNumbers(), highlightActiveLineGutter(), highlightSpecialChars(), history(), foldGutter(),
   dropCursor(), indentOnInput(), syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
   bracketMatching(), closeBrackets(), autocompletion(), highlightActiveLine(), highlightSelectionMatches(),
-  keymap.of([...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap, ...foldKeymap, ...completionKeymap]),
+  lintGutter(), // ⌘⇧M: problem list, F8: next problem
+  keymap.of([...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap, ...foldKeymap,
+    ...completionKeymap, ...lintKeymap]),
 ];
 
 const AUTOSAVE_MS = 1000;
@@ -111,16 +115,24 @@ async function openFile() {
 
 // Every save triggers a build; the Rust side kills any build still running.
 async function build() {
-  if (!path?.endsWith(".tex")) return;
+  const built = path;
+  if (!built?.endsWith(".tex")) return;
   buildMsg = "Building…";
   render();
   try {
-    const b = await invoke<Build>("build", { path });
+    const b = await invoke<Build>("build", { path: built });
+    if (path !== built) return; // user switched files mid-build
     logEl.textContent = b.log;
+    const problems = parseLog(b.log);
+    showProblems(problems.filter((p) => isFile(built, p.file)));
+    const err = problems.find((p) => p.severity === "error");
+    const warnings = problems.filter((p) => p.severity === "warning").length;
     if (b.ok) {
       const { showPdf } = await import("./pdf"); // pdf.js loads on first build, not at startup
       await showPdf(await invoke<ArrayBuffer>("read_bytes", { path: b.pdf }));
-      buildMsg = `Built in ${(b.ms / 1000).toFixed(1)}s`;
+      buildMsg = `Built in ${(b.ms / 1000).toFixed(1)}s` + (warnings ? ` · ${warnings} warning${warnings > 1 ? "s" : ""}` : "");
+    } else if (err) {
+      buildMsg = `Error in ${err.file}:${err.line}: ${err.message} ${err.token ?? ""}`;
     } else {
       buildMsg = "Build failed: " + (b.log.split("\n").find((l) => /error/i.test(l)) ?? "see log");
     }
@@ -129,6 +141,23 @@ async function build() {
     buildMsg = `Build failed: ${e}`;
   }
   render();
+}
+
+/** Squiggles + gutter markers. Underlines just the culprit command when TeX told us which one. */
+// ponytail: line numbers are from the last saved build; edits typed since then can shift them slightly.
+function showProblems(problems: Problem[]) {
+  const doc = view.state.doc;
+  const diagnostics: Diagnostic[] = problems.map((p) => {
+    const line = doc.line(Math.min(Math.max(p.line, 1), doc.lines));
+    const at = p.token ? line.text.lastIndexOf(p.token) : -1;
+    return {
+      from: at >= 0 ? line.from + at : line.from,
+      to: at >= 0 ? line.from + at + p.token!.length : line.to,
+      severity: p.severity,
+      message: p.token ? `${p.message}: ${p.token}` : p.message,
+    };
+  });
+  view.dispatch(setDiagnostics(view.state, diagnostics));
 }
 
 statusEl.addEventListener("click", () => (logEl.hidden = !logEl.hidden));
