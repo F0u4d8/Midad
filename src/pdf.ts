@@ -36,6 +36,12 @@ container.addEventListener("click", (e) => {
   onSync(page, px - x0, y1 - py);
 });
 
+/** View → Zoom In/Out PDF (factor) or Fit Width. */
+export function zoom(step: number | "fit") {
+  if (step === "fit") viewer.currentScaleValue = "page-width";
+  else viewer.currentScale = Math.min(5, Math.max(0.25, viewer.currentScale * step));
+}
+
 /** Scroll to a SyncTeX spot and flash it (forward search). */
 export function reveal(s: Spot) {
   const pv = viewer.getPageView(s.page - 1);

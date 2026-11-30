@@ -26,6 +26,7 @@ tauri-plugin-dialog = "2"
 tokio = { version = "1.54.1", features = ["process", "macros", "sync", "io-util", "rt"] }
 flate2 = "1.1.11"
 mlua = { version = "0.12.3", features = ["lua54", "vendored", "send", "serialize"] }
+tauri-plugin-opener = "2"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

@@ -2,18 +2,21 @@ import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { Compartment, EditorState } from "@codemirror/state";
+import { listen } from "@tauri-apps/api/event";
 import {
-  EditorView, keymap, lineNumbers, highlightActiveLineGutter, highlightSpecialChars,
+  EditorView, keymap, type KeyBinding, lineNumbers, highlightActiveLineGutter, highlightSpecialChars,
   dropCursor, highlightActiveLine,
 } from "@codemirror/view";
 import {
   StreamLanguage, foldGutter, indentOnInput, syntaxHighlighting, defaultHighlightStyle,
   bracketMatching, foldKeymap,
 } from "@codemirror/language";
-import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
-import { searchKeymap, highlightSelectionMatches } from "@codemirror/search";
+import { defaultKeymap, history, historyKeymap, redo, toggleComment, undo } from "@codemirror/commands";
+import {
+  searchKeymap, highlightSelectionMatches, openSearchPanel, findNext, findPrevious, gotoLine,
+} from "@codemirror/search";
 import { autocompletion, completionKeymap, closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
-import { lintGutter, lintKeymap, setDiagnostics, type Diagnostic } from "@codemirror/lint";
+import { lintGutter, lintKeymap, nextDiagnostic, openLintPanel, setDiagnostics, type Diagnostic } from "@codemirror/lint";
 import { stex } from "@codemirror/legacy-modes/mode/stex";
 import { oneDark } from "@codemirror/theme-one-dark";
 import { bidiLines } from "./bidi";
@@ -23,6 +26,12 @@ import type { LspDiagnostic } from "./lsp";
 import { magicRoot } from "./paths";
 import { emitPlugin, pluginSnippets, runPluginCommand, startPlugins } from "./plugins";
 
+// Keys owned by the native menu (src-tauri/src/menu.rs). The editor must not bind them too,
+// or one keypress would run the action twice.
+const MENU_KEYS = new Set(["Mod-z", "Mod-y", "Mod-Shift-z", "Mod-f", "Mod-g", "Mod-Shift-g", "Mod-l",
+  "Mod-/", "Mod-Shift-l", "Mod-Shift-m", "F8"]);
+const notMenu = (km: readonly KeyBinding[]) => km.filter((b) => !MENU_KEYS.has(b.key ?? "") && !MENU_KEYS.has(b.mac ?? ""));
+
 // basicSetup minus drawSelection/rectangularSelection/crosshairCursor:
 // the OS draws the caret and selection, so bidi selection and cursor feel native.
 // ponytail: this drops visible multi-cursors; add drawSelection back behind a setting if users want them.
@@ -31,8 +40,8 @@ const setup = [
   dropCursor(), indentOnInput(), syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
   bracketMatching(), closeBrackets(), autocompletion(), highlightActiveLine(), highlightSelectionMatches(),
   lintGutter(), // ⌘⇧M: problem list, F8: next problem
-  keymap.of([...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap, ...foldKeymap,
-    ...completionKeymap, ...lintKeymap]),
+  keymap.of(notMenu([...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap, ...foldKeymap,
+    ...completionKeymap, ...lintKeymap])),
 ];
 
 const AUTOSAVE_MS = 1000;
@@ -62,13 +71,6 @@ let buildMsg = "";
 type Build = { ok: boolean; pdf: string; log: string; ms: number };
 
 const extensions = [
-  keymap.of([
-    { key: "Mod-o", run: () => (openFile(), true) },
-    { key: "Mod-Shift-o", run: () => (openFolder(), true) },
-    { key: "Mod-s", run: () => (save(true), true) },
-    { key: "Mod-b", run: () => (build(), true) },
-    { key: "Mod-j", run: () => (syncToPdf(), true) },
-  ]),
   setup,
   StreamLanguage.define(stex),
   EditorView.lineWrapping,
@@ -106,12 +108,7 @@ function render() {
 // ponytail: untitled buffers only save on ⌘S; add a recovery file if people lose unsaved drafts.
 async function save(ask = false) {
   clearTimeout(timer);
-  if (!path) {
-    if (!ask) return;
-    path = await saveDialog({ filters: [{ name: "LaTeX", extensions: ["tex"] }] });
-    if (!path) return render();
-    root ??= path;
-  }
+  if (!path) return ask ? saveAs() : undefined;
   if (!dirty) return;
   dirty = false; // edits made while writing set it back to true
   try {
@@ -125,6 +122,38 @@ async function save(ask = false) {
     error = `Save failed: ${e}`;
   }
   render();
+}
+
+/** File → New: an empty untitled document (⌘S asks where to save it). */
+async function newFile() {
+  await save();
+  view.setState(EditorState.create({ extensions: [extensions, editorTheme()] }));
+  path = null;
+  dirty = false;
+  error = "";
+  buildProblems = [];
+  lspDiags = [];
+  render();
+  view.focus();
+}
+
+/** File → Save As (also the first save of an untitled document). */
+async function saveAs() {
+  const target = await saveDialog({
+    defaultPath: path ?? undefined,
+    filters: [{ name: "LaTeX", extensions: ["tex", "bib", "sty", "cls"] }],
+  });
+  if (!target) return;
+  try {
+    await invoke("write_file", { path: target, contents: view.state.doc.toString() });
+  } catch (e) {
+    error = `Save failed: ${e}`;
+    return render();
+  }
+  const line = view.state.doc.lineAt(view.state.selection.main.head).number;
+  if (!root || root === path) root = target;
+  dirty = false;
+  await openPath(target, line); // rebinds texlab to the new file and builds
 }
 
 async function openFile() {
@@ -325,6 +354,49 @@ async function runCommand(name: string) {
   }
   view.focus();
 }
+
+function showPdf(reveal: boolean) {
+  if (!pdfPath) return flash("No PDF yet: build the document first (⌘B)");
+  invoke("show_pdf", { path: pdfPath, reveal }).catch((e) => flash(`${e}`));
+}
+
+const lspCommand = (name: "jumpToDefinition" | "findReferences" | "renameSymbol" | "formatDocument") =>
+  async () => (await import("@codemirror/lsp-client"))[name](view);
+
+const zoom = async (step: number | "fit") => pdfPath && (await import("./pdf")).zoom(step);
+
+/** Native menu items (src-tauri/src/menu.rs) by id. */
+const menuActions: Record<string, () => unknown> = {
+  new: newFile,
+  open: openFile,
+  "open-folder": openFolder,
+  save: () => save(true),
+  "save-as": saveAs,
+  "open-pdf": () => showPdf(false),
+  "reveal-pdf": () => showPdf(true),
+  undo: () => undo(view),
+  redo: () => redo(view),
+  find: () => openSearchPanel(view),
+  "find-next": () => findNext(view),
+  "find-prev": () => findPrevious(view),
+  "goto-line": () => gotoLine(view),
+  comment: () => toggleComment(view),
+  build,
+  "sync-pdf": syncToPdf,
+  log: () => (logEl.hidden = !logEl.hidden),
+  problems: () => openLintPanel(view),
+  "next-problem": () => nextDiagnostic(view),
+  definition: lspCommand("jumpToDefinition"),
+  references: lspCommand("findReferences"),
+  rename: lspCommand("renameSymbol"),
+  format: lspCommand("formatDocument"),
+  sidebar: () => project && (filesEl.hidden = !filesEl.hidden),
+  preview: () => document.body.classList.toggle("no-preview"),
+  "zoom-in": () => zoom(1.1),
+  "zoom-out": () => zoom(1 / 1.1),
+  "zoom-fit": () => zoom("fit"),
+};
+listen<string>("menu", (e) => menuActions[e.payload]?.());
 
 startPlugins({
   status: (id, text) => (text ? pluginStatus.set(id, text) : pluginStatus.delete(id), render()),

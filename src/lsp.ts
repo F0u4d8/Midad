@@ -1,11 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { Extension } from "@codemirror/state";
-import { keymap, type EditorView } from "@codemirror/view";
+import type { EditorView } from "@codemirror/view";
 import {
   LSPClient, LSPPlugin, Workspace, type Transport, type WorkspaceFile,
   serverCompletion, hoverTooltips, signatureHelp,
-  formatKeymap, renameKeymap, jumpToDefinitionKeymap, findReferencesKeymap,
 } from "@codemirror/lsp-client";
 
 export type LspDiagnostic = {
@@ -94,12 +93,8 @@ export async function texlab(path: string, h: Hooks): Promise<Extension> {
       notificationHandlers: {
         "textDocument/publishDiagnostics": (_c, p) => (sameUri(p.uri, currentUri) && hooks.diagnostics(p.diagnostics), true),
       },
-      extensions: [
-        serverCompletion(),
-        hoverTooltips(),
-        signatureHelp(),
-        keymap.of([...formatKeymap, ...renameKeymap, ...jumpToDefinitionKeymap, ...findReferencesKeymap]),
-      ],
+      // F12, Shift-F12, F2, Shift-Alt-F live in the native Build menu (main.ts).
+      extensions: [serverCompletion(), hoverTooltips(), signatureHelp()],
     }).connect(transport);
   }
   return client.plugin(currentUri, path.endsWith(".bib") ? "bibtex" : "latex");

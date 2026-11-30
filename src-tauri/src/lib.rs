@@ -1,4 +1,5 @@
 mod lsp;
+mod menu;
 mod plugins;
 mod synctex;
 
@@ -13,8 +14,7 @@ use std::{
 use synctex::{Spot, Synctex};
 use tauri::{
     ipc::Response,
-    menu::{Menu, MenuItem, Submenu},
-    AppHandle, Emitter, Manager, State,
+    Emitter, Manager, State,
 };
 use tokio::{process::Command, sync::oneshot};
 
@@ -214,28 +214,11 @@ async fn plugin_run(name: String, ctx: serde_json::Value, plugins: State<'_, plu
     plugins.run(&name, ctx)
 }
 
-/// Native menu: the platform default (Edit menu keeps copy/paste working) + a Plugins menu.
-fn plugin_menu(app: &AppHandle, commands: &[plugins::Command]) -> tauri::Result<()> {
-    let menu = Menu::default(app)?;
-    if !commands.is_empty() {
-        let sub = Submenu::new(app, "Plugins", true)?;
-        for c in commands {
-            let id = format!("plugin:{}", c.name);
-            // a malformed shortcut from a plugin drops the shortcut, not the menu item
-            let item = MenuItem::with_id(app, &id, &c.name, true, c.key.as_deref())
-                .or_else(|_| MenuItem::with_id(app, &id, &c.name, true, None::<&str>))?;
-            sub.append(&item)?;
-        }
-        menu.append(&sub)?;
-    }
-    app.set_menu(menu)?;
-    Ok(())
-}
-
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
         .manage(Builds::default())
         .manage(SyncCache::default())
         .manage(lsp::Lsp::default())
@@ -249,15 +232,11 @@ pub fn run() {
             let plugins = plugins::Plugins::load(dir.as_deref(), Box::new(move |ev, v| {
                 let _ = handle.emit(ev, v);
             }));
-            plugin_menu(app.handle(), &plugins.commands())?;
+            menu::build(app.handle(), &plugins.commands())?;
             app.manage(plugins);
             Ok(())
         })
-        .on_menu_event(|app, e| {
-            if let Some(name) = e.id().as_ref().strip_prefix("plugin:") {
-                let _ = app.emit("plugin:command", name);
-            }
-        })
+        .on_menu_event(|app, e| menu::on_event(app, e.id().as_ref()))
         .invoke_handler(tauri::generate_handler![
             read_file,
             open_project,
@@ -269,7 +248,8 @@ pub fn run() {
             lsp::lsp_send,
             plugin_info,
             plugin_emit,
-            plugin_run
+            plugin_run,
+            menu::show_pdf
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
