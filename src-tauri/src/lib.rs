@@ -94,6 +94,19 @@ fn collect(base: &Path, dir: &Path, out: &mut Vec<String>) -> std::io::Result<()
     Ok(())
 }
 
+/// Path to a bundled helper program (Tectonic, texlab).
+/// Order: the copy shipped next to the executable (Midad.app/Contents/MacOS, or target/<profile> in dev),
+/// then common install folders (apps opened from Finder don't get the shell's PATH), then PATH.
+pub fn tool(name: &str) -> PathBuf {
+    let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
+    let beside = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.join(&file)));
+    beside
+        .into_iter()
+        .chain(["/opt/homebrew/bin", "/usr/local/bin"].map(|d| Path::new(d).join(&file)))
+        .find(|p| p.is_file())
+        .unwrap_or_else(|| file.into())
+}
+
 /// Cancels the running build when a new one starts.
 #[derive(Default)]
 struct Builds(Mutex<Option<oneshot::Sender<()>>>);
@@ -108,7 +121,7 @@ struct Build {
 
 /// Compile `path` with Tectonic (PDF + SyncTeX next to the source).
 /// Returns Err("cancelled") if a newer build replaced this one.
-// ponytail: Tectonic from PATH only; ship it as a Tauri sidecar for release builds and add latexmk when TeX Live support lands.
+// ponytail: Tectonic only; add latexmk when TeX Live support lands.
 #[tauri::command]
 async fn build(path: String, builds: State<'_, Builds>) -> Result<Build, String> {
     let (cancel, cancelled) = oneshot::channel();
@@ -117,7 +130,7 @@ async fn build(path: String, builds: State<'_, Builds>) -> Result<Build, String>
     }
 
     let start = Instant::now();
-    let child = Command::new("tectonic")
+    let child = Command::new(tool("tectonic"))
         .args(["--synctex", "--chatter", "minimal"])
         .arg(&path)
         .stdout(std::process::Stdio::piped())

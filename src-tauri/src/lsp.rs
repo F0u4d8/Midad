@@ -25,9 +25,8 @@ pub async fn lsp_send(message: String, app: AppHandle, lsp: State<'_, Lsp>) -> R
     stdin.write_all(framed.as_bytes()).await.map_err(|e| e.to_string())
 }
 
-// ponytail: texlab from PATH; bundle it as a sidecar with Tectonic for release builds.
 fn start(app: AppHandle) -> Result<ChildStdin, String> {
-    let mut child = Command::new("texlab")
+    let mut child = Command::new(crate::tool("texlab"))
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())

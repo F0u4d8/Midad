@@ -27,3 +27,6 @@ dist-ssr
 # Build outputs
 *.pdf
 *.synctex.gz
+
+# Downloaded sidecars (scripts/fetch-tools.sh)
+src-tauri/binaries/

@@ -2,15 +2,23 @@
 
 A light, fast, open-source LaTeX editor. Rust core (Tauri), CodeMirror 6 editor, Lua plugins.
 
+## Install (macOS)
+
+Download `Midad_<version>_aarch64.dmg` (Apple Silicon) from [Releases](https://github.com/F0u4d8/Midad/releases), open it and drag Midad to Applications. Everything is included: the [Tectonic](https://tectonic-typesetting.github.io) TeX engine and the [texlab](https://github.com/latex-lsp/texlab) language server ship inside the app. The first build of a document downloads the LaTeX packages it uses (internet needed once).
+
+Midad isn't notarized by Apple yet, so the first launch is blocked: open **System Settings → Privacy & Security** and click **Open Anyway** (or run `xattr -dr com.apple.quarantine /Applications/Midad.app`).
+
 ## Develop
 
-Prerequisites: [Rust](https://rustup.rs), Node 20+, [Tectonic](https://tectonic-typesetting.github.io) to compile, and [texlab](https://github.com/latex-lsp/texlab) for completion and checks (`brew install tectonic texlab`).
+Prerequisites: [Rust](https://rustup.rs) and Node 20+.
 
 ```sh
 npm install
+npm run fetch-tools    # once: pinned Tectonic + texlab (checksum-verified) into src-tauri/binaries/
 npm run tauri dev      # run the app
 npm test               # frontend checks
 cd src-tauri && cargo test
+npm run tauri build    # Midad.app + .dmg in src-tauri/target/release/bundle/
 ```
 
 Shortcuts: `⌘⇧O` open a project folder (file tree + main document), `⌘O` open a file, `⌘S` save, `⌘B` build. Edits autosave after 1 s and every save rebuilds the PDF (a running build is cancelled). Errors and warnings show as squiggles with gutter markers (`F8` next problem, `⌘⇧M` problem list). Click the status bar for the full build log. `⌘`-click in the PDF jumps to the source line; `⌘J` shows the cursor line in the PDF (SyncTeX).

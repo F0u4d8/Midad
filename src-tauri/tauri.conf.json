@@ -32,13 +32,28 @@
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": [
+      "app",
+      "dmg"
+    ],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "externalBin": [
+      "binaries/tectonic",
+      "binaries/texlab"
+    ],
+    "category": "Productivity",
+    "shortDescription": "A light, fast LaTeX editor",
+    "longDescription": "Midad is an open-source LaTeX editor with live PDF preview, SyncTeX, texlab language features, Arabic/RTL editing and Lua plugins.",
+    "copyright": "MIT License",
+    "macOS": {
+      "signingIdentity": "-",
+      "minimumSystemVersion": "11.0"
+    }
   }
 }
