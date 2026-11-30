@@ -158,7 +158,10 @@ mod tests {
     use std::sync::{Arc, Mutex as M};
 
     fn host(user: &str) -> (Plugins, Arc<M<Vec<String>>>) {
-        let dir = std::env::temp_dir().join(format!("midad-plugins-{}-{}", std::process::id(), user.len()));
+        // unique per call: tests run in parallel
+        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("midad-plugins-{}-{n}", std::process::id()));
         fs::create_dir_all(dir.join("plugins")).unwrap();
         fs::write(dir.join("init.lua"), user).unwrap();
         let seen = Arc::new(M::new(Vec::new()));

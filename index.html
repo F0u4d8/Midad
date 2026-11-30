@@ -5,18 +5,37 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Midad</title>
     <style>
-      /* pdf.js CSS sets `:root { color-scheme: light dark }`, which turns default text white
-         in macOS dark mode. Light only until themes land (brick 9). */
-      :root { color-scheme: light !important; }
-      html, body { margin: 0; height: 100%; background: #fff; }
-      body { display: flex; flex-direction: column; font: 13px system-ui, sans-serif; color: #1f1f1f; }
+      /* Colors follow macOS light/dark (the editor itself switches to One Dark in main.ts). */
+      :root { color-scheme: light dark;
+              --bg: #fff; --fg: #1f1f1f; --muted: #666; --line: #ddd; --side: #f5f5f7;
+              --pdf: #e8e8ea; --accent: #0a64d8; --hover: rgba(0, 0, 0, .06); --err: #b00020; }
+      @media (prefers-color-scheme: dark) {
+        :root { --bg: #282c34; --fg: #d7dae0; --muted: #9aa1ad; --line: #3b4048; --side: #21252b;
+                --pdf: #1b1e23; --accent: #61afef; --hover: rgba(255, 255, 255, .07); --err: #ff6b6b; }
+      }
+      html, body { margin: 0; height: 100%; background: var(--bg); }
+      body { display: flex; flex-direction: column; font: 13px system-ui, sans-serif; color: var(--fg); }
       #main { flex: 1; min-height: 0; display: flex; }
+
+      #files { width: 200px; flex-shrink: 0; overflow: auto; padding: 6px 4px; box-sizing: border-box;
+               background: var(--side); border-right: 1px solid var(--line); user-select: none; }
+      #files h2 { margin: 4px 8px 6px; font-size: 11px; font-weight: 600; text-transform: uppercase;
+                  letter-spacing: .04em; color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
+      #files details { padding-inline-start: 10px; }
+      #files > details { padding-inline-start: 0; }
+      #files summary { padding: 3px 8px; color: var(--muted); cursor: default; }
+      #files button { display: block; width: 100%; padding: 3px 8px 3px 20px; border: 0; border-radius: 4px;
+                      background: none; color: inherit; font: inherit; text-align: start; cursor: default;
+                      white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      #files button:hover { background: var(--hover); }
+      #files button.current { background: var(--hover); color: var(--accent); font-weight: 600; }
+
       /* native resize grip (bottom-right corner) instead of a custom splitter */
       #editor { width: 50%; min-width: 240px; max-width: 85%; resize: horizontal; overflow: hidden;
-                border-right: 1px solid #ddd; }
+                border-right: 1px solid var(--line); }
       #editor .cm-editor { height: 100%; }
       #editor .cm-scroller { font: 14px/1.6 ui-monospace, Menlo, monospace; }
-      #preview { flex: 1; min-width: 0; position: relative; background: #e8e8ea; }
+      #preview { flex: 1; min-width: 0; position: relative; background: var(--pdf); }
       #pdf { position: absolute; inset: 0; overflow: auto; } /* pdf.js requires an absolute container */
       .sync-flash { position: absolute; z-index: 10; pointer-events: none; border-radius: 2px;
                     background: rgba(255, 196, 0, .45); animation: sync-fade 1.5s ease-out forwards; }
@@ -24,14 +43,15 @@
       #log { position: absolute; inset: auto 0 0 0; max-height: 45%; margin: 0; overflow: auto;
              padding: 8px 10px; background: #1e1e1e; color: #ddd; font: 12px/1.5 ui-monospace, Menlo, monospace;
              white-space: pre-wrap; }
-      #status { padding: 3px 10px; border-top: 1px solid #ddd; color: #666; cursor: default;
+      #status { padding: 3px 10px; border-top: 1px solid var(--line); color: var(--muted); cursor: default;
                 white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-      #status.error { color: #b00020; }
+      #status.error { color: var(--err); }
     </style>
     <script type="module" src="/src/main.ts"></script>
   </head>
   <body>
     <div id="main">
+      <nav id="files" hidden></nav>
       <div id="editor"></div>
       <div id="preview">
         <div id="pdf"><div class="pdfViewer"></div></div>

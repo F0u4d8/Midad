@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open, save as saveDialog } from "@tauri-apps/plugin-dialog";
-import { EditorState } from "@codemirror/state";
+import { Compartment, EditorState } from "@codemirror/state";
 import {
   EditorView, keymap, lineNumbers, highlightActiveLineGutter, highlightSpecialChars,
   dropCursor, highlightActiveLine,
@@ -15,10 +15,12 @@ import { searchKeymap, highlightSelectionMatches } from "@codemirror/search";
 import { autocompletion, completionKeymap, closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
 import { lintGutter, lintKeymap, setDiagnostics, type Diagnostic } from "@codemirror/lint";
 import { stex } from "@codemirror/legacy-modes/mode/stex";
+import { oneDark } from "@codemirror/theme-one-dark";
 import { bidiLines } from "./bidi";
 import { isFile, parseLog, type Problem } from "./diagnostics";
 import type { Spot } from "./pdf";
 import type { LspDiagnostic } from "./lsp";
+import { magicRoot } from "./paths";
 import { emitPlugin, pluginSnippets, runPluginCommand, startPlugins } from "./plugins";
 
 // basicSetup minus drawSelection/rectangularSelection/crosshairCursor:
@@ -36,7 +38,14 @@ const setup = [
 const AUTOSAVE_MS = 1000;
 const statusEl = document.querySelector<HTMLElement>("#status")!;
 const logEl = document.querySelector<HTMLElement>("#log")!;
+const filesEl = document.querySelector<HTMLElement>("#files")!;
 
+// Follow macOS light/dark. Each new EditorState picks up the current theme.
+const darkMode = matchMedia("(prefers-color-scheme: dark)");
+const theme = new Compartment();
+const editorTheme = () => theme.of(darkMode.matches ? oneDark : []);
+
+let project: { dir: string; files: string[] } | null = null; // open folder (⌘⇧O)
 let path: string | null = null; // file in the editor
 let root: string | null = null; // main document that gets built (may differ when editing an \input file)
 let pdfPath: string | null = null;
@@ -55,6 +64,7 @@ type Build = { ok: boolean; pdf: string; log: string; ms: number };
 const extensions = [
   keymap.of([
     { key: "Mod-o", run: () => (openFile(), true) },
+    { key: "Mod-Shift-o", run: () => (openFolder(), true) },
     { key: "Mod-s", run: () => (save(true), true) },
     { key: "Mod-b", run: () => (build(), true) },
     { key: "Mod-j", run: () => (syncToPdf(), true) },
@@ -75,15 +85,22 @@ const extensions = [
 
 const view = new EditorView({
   parent: document.querySelector("#editor")!,
-  state: EditorState.create({ extensions }),
+  state: EditorState.create({ extensions: [extensions, editorTheme()] }),
 });
+darkMode.addEventListener("change", () => view.dispatch({ effects: theme.reconfigure(darkMode.matches ? oneDark : []) }));
+
+const baseName = (p: string) => p.split("/").pop()!;
 
 function render() {
-  const name = path?.split(/[\\/]/).pop() ?? "Untitled";
+  const name = path ? baseName(path) : "Untitled";
   document.title = `${dirty ? "● " : ""}${name} — Midad`;
+  const builds = root && root !== path ? `builds ${baseName(root)}` : "";
   statusEl.textContent = error ||
-    [path ?? "Untitled — ⌘S to choose where to save", buildMsg, ...pluginStatus.values(), notice].filter(Boolean).join("  ·  ");
+    [path ?? "Untitled — ⌘S to choose where to save", builds, buildMsg, ...pluginStatus.values(), notice].filter(Boolean).join("  ·  ");
   statusEl.classList.toggle("error", !!error);
+  for (const b of filesEl.querySelectorAll<HTMLElement>("button")) {
+    b.classList.toggle("current", `${project?.dir}/${b.dataset.path}` === path);
+  }
 }
 
 // ponytail: untitled buffers only save on ⌘S; add a recovery file if people lose unsaved drafts.
@@ -117,6 +134,67 @@ async function openFile() {
   if (picked) await openPath(picked);
 }
 
+/** ⌘⇧O: show a folder's LaTeX files in the sidebar and open its main document. */
+// ponytail: the tree is a snapshot; reopen the folder to see files created outside Midad.
+async function openFolder() {
+  const dir = await open({ directory: true });
+  if (!dir) return;
+  try {
+    const p = await invoke<{ files: string[]; root: string | null }>("open_project", { dir });
+    project = { dir, files: p.files };
+    renderTree();
+    if (p.root) {
+      root = `${dir}/${p.root}`;
+      await openPath(root);
+    }
+  } catch (e) {
+    error = `Open folder failed: ${e}`;
+  }
+  render();
+}
+
+/** Sidebar: nested <details> per folder (native disclosure), one button per file. */
+function renderTree() {
+  filesEl.hidden = !project;
+  if (!project) return;
+  type Node = { [name: string]: Node | string };
+  const tree: Node = {};
+  for (const f of project.files) {
+    const parts = f.split("/");
+    let node = tree;
+    for (const d of parts.slice(0, -1)) node = (node[d + "/"] ??= {}) as Node;
+    node[parts[parts.length - 1]] = f;
+  }
+  const add = (node: Node, parent: HTMLElement) => {
+    for (const [name, v] of Object.entries(node)) {
+      if (typeof v === "string") {
+        const b = document.createElement("button");
+        b.textContent = name;
+        b.dataset.path = v;
+        b.title = v;
+        parent.append(b);
+      } else {
+        const d = document.createElement("details");
+        const s = document.createElement("summary");
+        d.open = true;
+        s.textContent = name.slice(0, -1);
+        d.append(s);
+        add(v, d);
+        parent.append(d);
+      }
+    }
+  };
+  const title = document.createElement("h2");
+  title.textContent = baseName(project.dir);
+  filesEl.replaceChildren(title);
+  add(tree, filesEl);
+}
+
+filesEl.addEventListener("click", (e) => {
+  const rel = (e.target as HTMLElement).closest("button")?.dataset.path;
+  if (rel && project) openPath(`${project.dir}/${rel}`);
+});
+
 async function openPath(p: string, line?: number, buildAfter = true) {
   await save();
   try {
@@ -126,14 +204,25 @@ async function openPath(p: string, line?: number, buildAfter = true) {
     lspDiags = [];
     view.setState(EditorState.create({
       doc: text,
-      extensions: [extensions, await texlab(p, (d) => ((lspDiags = d), refreshDiagnostics()))],
+      extensions: [
+        extensions,
+        editorTheme(),
+        await texlab(p, {
+          diagnostics: (d) => ((lspDiags = d), refreshDiagnostics()),
+          // F12 into another file: open it here, then the LSP client moves the cursor
+          display: async (target) => (await openPath(target, undefined, false), path === target ? view : null),
+        }),
+      ],
     }));
     path = p;
     dirty = false;
     error = "";
-    // The main document is the last opened file with \documentclass; \input parts build through it.
-    // ponytail: no "% !TEX root = main.tex" comment yet; add it if people open a part before its main file.
-    if (/\\documentclass/.test(text) || !root) root = p;
+    // Which document to build: "% !TEX root = ..." wins, then a file with \documentclass;
+    // \input parts (and .bib files) keep building the current main document.
+    const magic = magicRoot(p, text);
+    if (magic) root = magic;
+    else if (/\\documentclass/.test(text)) root = p;
+    else if (!root && p.endsWith(".tex")) root = p;
     if (line) goToLine(line);
     if (buildAfter) build();
     emit("open", { path: p, text });

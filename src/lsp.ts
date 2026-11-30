@@ -1,9 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { Extension } from "@codemirror/state";
-import { keymap } from "@codemirror/view";
+import { keymap, type EditorView } from "@codemirror/view";
 import {
-  LSPClient, type Transport, serverCompletion, hoverTooltips, signatureHelp,
+  LSPClient, LSPPlugin, Workspace, type Transport, type WorkspaceFile,
+  serverCompletion, hoverTooltips, signatureHelp,
   formatKeymap, renameKeymap, jumpToDefinitionKeymap, findReferencesKeymap,
 } from "@codemirror/lsp-client";
 
@@ -13,23 +14,71 @@ export type LspDiagnostic = {
   message: string;
 };
 
+type Hooks = {
+  diagnostics: (d: LspDiagnostic[]) => void; // for the open file only
+  display: (path: string) => Promise<EditorView | null>; // open another file (F12 across files)
+};
+
 let client: LSPClient | null = null;
 let currentUri = "";
-let onDiagnostics: (d: LspDiagnostic[]) => void = () => {};
+let hooks: Hooks;
 
 const fileUri = (path: string) => "file://" + path.split("/").map(encodeURIComponent).join("/");
+const uriPath = (uri: string) => decodeURIComponent(new URL(uri).pathname);
 // texlab may percent-encode differently (e.g. ",", "@", Arabic), so compare decoded.
 const sameUri = (a: string, b: string) => decodeURIComponent(a) === decodeURIComponent(b);
 
 /**
- * texlab support for one file. Started lazily on the first open (texlab is a separate process),
- * rooted at that file's folder so it indexes labels and citations across the project.
+ * The library's default workspace, plus `displayFile` so jumps into other files
+ * (F12 on a \ref defined in another chapter) open that file in our single editor.
  */
-// ponytail: one client per session, rooted at the first opened folder; recreate it per project when
-// multi-project switching (brick 9) lands. Jumps into *other* files need a custom Workspace (displayFile).
-export async function texlab(path: string, diagnostics: typeof onDiagnostics): Promise<Extension> {
+class EditorWorkspace extends Workspace {
+  files: WorkspaceFile[] = [];
+  private versions: Record<string, number> = {};
+
+  private nextVersion(uri: string) {
+    return (this.versions[uri] = (this.versions[uri] ?? -1) + 1);
+  }
+
+  syncFiles() {
+    const updates: ReturnType<Workspace["syncFiles"]>[number][] = [];
+    for (const file of this.files) {
+      const view = file.getView();
+      const plugin = view && LSPPlugin.get(view);
+      if (!plugin || plugin.unsyncedChanges.empty) continue;
+      updates.push({ changes: plugin.unsyncedChanges, file, prevDoc: file.doc });
+      file.doc = view!.state.doc;
+      file.version = this.nextVersion(file.uri);
+      plugin.clear();
+    }
+    return updates;
+  }
+
+  openFile(uri: string, languageId: string, view: EditorView) {
+    if (this.getFile(uri)) return;
+    const file: WorkspaceFile = { uri, languageId, version: this.nextVersion(uri), doc: view.state.doc, getView: () => view };
+    this.files.push(file);
+    this.client.didOpen(file);
+  }
+
+  closeFile(uri: string) {
+    if (!this.getFile(uri)) return;
+    this.files = this.files.filter((f) => f.uri !== uri);
+    this.client.didClose(uri);
+  }
+
+  displayFile(uri: string) {
+    return hooks.display(uriPath(uri));
+  }
+}
+
+/**
+ * texlab support for one file. texlab starts lazily on the first open (separate process)
+ * and finds labels, citations and \input files across the project on its own.
+ */
+export async function texlab(path: string, h: Hooks): Promise<Extension> {
   currentUri = fileUri(path);
-  onDiagnostics = diagnostics;
+  hooks = h;
   if (!client) {
     const handlers = new Set<(m: string) => void>();
     const transport: Transport = {
@@ -39,11 +88,11 @@ export async function texlab(path: string, diagnostics: typeof onDiagnostics): P
     };
     await listen<string>("lsp", (e) => handlers.forEach((h) => h(e.payload))); // before texlab starts
     client = new LSPClient({
-      rootUri: fileUri(path.slice(0, path.lastIndexOf("/"))),
+      workspace: (c) => new EditorWorkspace(c),
       // texlab's diagnostics are merged with build errors in main.ts instead of
       // serverDiagnostics(), which would overwrite them.
       notificationHandlers: {
-        "textDocument/publishDiagnostics": (_c, p) => (sameUri(p.uri, currentUri) && onDiagnostics(p.diagnostics), true),
+        "textDocument/publishDiagnostics": (_c, p) => (sameUri(p.uri, currentUri) && hooks.diagnostics(p.diagnostics), true),
       },
       extensions: [
         serverCompletion(),

@@ -47,6 +47,53 @@ fn atomic_write(path: &Path, data: &[u8]) -> std::io::Result<()> {
     fs::rename(&tmp, path)
 }
 
+#[derive(Serialize)]
+struct Project {
+    files: Vec<String>,   // relative paths, sorted
+    root: Option<String>, // main document: main.tex, else the first file with \documentclass
+}
+
+const PROJECT_EXTS: &[&str] = &["tex", "bib", "sty", "cls"];
+// ponytail: cap for accidental huge folders (e.g. opening $HOME); raise if real projects hit it.
+const MAX_FILES: usize = 2000;
+
+#[tauri::command]
+fn open_project(dir: String) -> Result<Project, String> {
+    let dir = Path::new(&dir);
+    let mut files = Vec::new();
+    collect(dir, dir, &mut files).map_err(|e| e.to_string())?;
+    files.sort();
+    let root = files
+        .iter()
+        .find(|f| *f == "main.tex")
+        .or_else(|| {
+            files.iter().filter(|f| f.ends_with(".tex")).find(|f| {
+                fs::read_to_string(dir.join(f)).is_ok_and(|t| t.contains("\\documentclass"))
+            })
+        })
+        .cloned();
+    Ok(Project { files, root })
+}
+
+/// LaTeX sources under `dir`, skipping hidden folders (.git, ...).
+fn collect(base: &Path, dir: &Path, out: &mut Vec<String>) -> std::io::Result<()> {
+    for entry in fs::read_dir(dir)?.flatten() {
+        if out.len() >= MAX_FILES {
+            break;
+        }
+        let path = entry.path();
+        if entry.file_name().to_string_lossy().starts_with('.') {
+            continue;
+        }
+        if path.is_dir() {
+            collect(base, &path, out)?;
+        } else if path.extension().is_some_and(|e| PROJECT_EXTS.iter().any(|x| e == *x)) {
+            out.push(path.strip_prefix(base).unwrap().to_string_lossy().into_owned());
+        }
+    }
+    Ok(())
+}
+
 /// Cancels the running build when a new one starts.
 #[derive(Default)]
 struct Builds(Mutex<Option<oneshot::Sender<()>>>);
@@ -200,6 +247,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             read_file,
+            open_project,
             read_bytes,
             write_file,
             build,
@@ -217,6 +265,23 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn project_lists_sources_and_finds_root() {
+        let dir = std::env::temp_dir().join(format!("midad-proj-{}", std::process::id()));
+        fs::create_dir_all(dir.join("chapters")).unwrap();
+        fs::create_dir_all(dir.join(".git")).unwrap();
+        fs::write(dir.join("paper.tex"), "\\documentclass{article}").unwrap();
+        fs::write(dir.join("chapters/one.tex"), "text").unwrap();
+        fs::write(dir.join("refs.bib"), "@book{x}").unwrap();
+        fs::write(dir.join("fig.png"), "").unwrap();
+        fs::write(dir.join(".git/x.tex"), "").unwrap();
+
+        let p = open_project(dir.to_string_lossy().into()).unwrap();
+        assert_eq!(p.files, ["chapters/one.tex", "paper.tex", "refs.bib"]);
+        assert_eq!(p.root.as_deref(), Some("paper.tex"));
+        fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn atomic_write_replaces_and_cleans_up() {
