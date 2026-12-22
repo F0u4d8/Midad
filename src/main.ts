@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { open, save as saveDialog } from "@tauri-apps/plugin-dialog";
+import { message, open, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { Compartment, EditorState } from "@codemirror/state";
 import { listen } from "@tauri-apps/api/event";
 import {
@@ -20,10 +20,10 @@ import { lintGutter, lintKeymap, nextDiagnostic, openLintPanel, setDiagnostics, 
 import { stex } from "@codemirror/legacy-modes/mode/stex";
 import { oneDark } from "@codemirror/theme-one-dark";
 import { bidiLines } from "./bidi";
-import { isFile, parseLog, type Problem } from "./diagnostics";
+import { explain, isFile, parseLog, undefinedKeys, type Problem } from "./diagnostics";
 import type { Spot } from "./pdf";
 import type { LspDiagnostic } from "./lsp";
-import { magicRoot } from "./paths";
+import { isInside, magicRoot } from "./paths";
 import { emitPlugin, pluginSnippets, runPluginCommand, startPlugins } from "./plugins";
 
 // Keys owned by the native menu (src-tauri/src/menu.rs). The editor must not bind them too,
@@ -64,6 +64,9 @@ const pluginStatus = new Map<string, string>(); // midad.status(id, text)
 let notice = ""; // midad.notify / plugin errors, shown briefly
 let noticeTimer: number | undefined;
 let dirty = false;
+let crlf = false; // the file uses Windows line endings (CodeMirror works with \n)
+let stamp: string | null = null; // the file's content as last read or written, see write_file
+const states = new Map<string, EditorState>(); // files visited before, to keep their undo history
 let error = "";
 let timer: number | undefined;
 let buildMsg = "";
@@ -105,86 +108,194 @@ function render() {
   }
 }
 
-// ponytail: untitled buffers only save on ⌘S; add a recovery file if people lose unsaved drafts.
-async function save(ask = false) {
-  clearTimeout(timer);
-  if (!path) return ask ? saveAs() : undefined;
-  if (!dirty) return;
+const contents = () => (crlf ? view.state.doc.toString().replace(/\n/g, "\r\n") : view.state.doc.toString());
+
+let writing: Promise<"ok" | "failed" | "conflict"> = Promise.resolve("ok");
+async function write(): Promise<"ok" | "failed" | "conflict"> {
+  if (!path || !dirty) return "ok";
   dirty = false; // edits made while writing set it back to true
   try {
-    const text = view.state.doc.toString();
-    await invoke("write_file", { path, contents: text });
+    const text = contents();
+    stamp = await invoke<string>("write_file", { path, contents: text, expected: stamp });
     error = "";
     build();
     emit("save", { path, text });
+    return "ok";
   } catch (e) {
     dirty = true;
+    if (e === "conflict") return "conflict";
     error = `Save failed: ${e}`;
+    return "failed";
+  } finally {
+    render();
   }
-  render();
 }
 
-/** File → New: an empty untitled document (⌘S asks where to save it). */
-async function newFile() {
-  await save();
-  view.setState(EditorState.create({ extensions: [extensions, editorTheme()] }));
-  path = null;
+/** Resolves to true once the text is safely on disk (or nothing needed saving). */
+// ponytail: untitled buffers only save on ⌘S; add a recovery file if people lose drafts to crashes.
+async function save(ask = false): Promise<boolean> {
+  clearTimeout(timer);
+  if (!path) return ask ? saveAs() : !dirty;
+  writing = writing.then(write); // one at a time, so a caller also waits for an autosave in progress
+  const result = await writing;
+  return result === "conflict" ? resolveConflict() : result === "ok";
+}
+
+let conflict: Promise<boolean> | null = null; // one dialog, however many saves hit the conflict
+let keepEditing = false; // the user cancelled that dialog
+function resolveConflict() {
+  keepEditing = false;
+  return (conflict ??= (async () => {
+    const p = path!;
+    const choice = await message(
+      `Another program changed “${baseName(p)}” since you opened it. Keep your version and overwrite that change, or reload the file and lose your unsaved edits?`,
+      { title: "File changed on disk", kind: "warning", buttons: { yes: "Keep My Version", no: "Reload", cancel: "Cancel" } },
+    );
+    if (choice === "Keep My Version") {
+      stamp = null; // write without the check
+      return (await (writing = writing.then(write))) === "ok";
+    }
+    if (choice === "Reload") {
+      dirty = false;
+      conflict = null; // text typed while reloading may need its own dialog
+      await openPath(p, view.state.doc.lineAt(view.state.selection.main.head).number);
+      return !error;
+    }
+    keepEditing = true;
+    error = `Not saved: ${baseName(p)} was changed by another program`;
+    render();
+    return false;
+  })().finally(() => (conflict = null)));
+}
+
+/** Call before replacing or closing the document. False: keep it, its text isn't safe yet. */
+async function leave(): Promise<boolean> {
+  keepEditing = false;
+  if (await save()) return true;
+  if (keepEditing) return false;
+  const choice = await message(
+    path ? `“${baseName(path)}” couldn't be saved. ${error}` : "Save this untitled document? Its text will be lost otherwise.",
+    { title: "Unsaved changes", kind: "warning", buttons: { yes: "Save As…", no: "Don't Save", cancel: "Cancel" } },
+  );
+  if (choice === "Save As…") return !!(await saveCopy());
+  if (choice !== "Don't Save") return false;
+  dirty = false;
+  return true;
+}
+
+/** Put another document in the editor, remembering the old one's undo history. */
+function show(p: string | null, state: EditorState) {
+  if (path) states.set(path, view.state);
+  view.setState(state);
+  view.dispatch({ effects: theme.reconfigure(darkMode.matches ? oneDark : []) }); // may have changed since
+  path = p;
   dirty = false;
   error = "";
   buildProblems = [];
   lspDiags = [];
+}
+
+/** File → New: an empty untitled document (⌘S asks where to save it). */
+async function newFile() {
+  if (!(await leave())) return;
+  opening++; // a file still loading must not replace this one
+  show(null, EditorState.create({ extensions: [extensions, editorTheme()] }));
+  crlf = false;
+  stamp = null;
   render();
   view.focus();
 }
 
-/** File → Save As (also the first save of an untitled document). */
-async function saveAs() {
+/** Ask for a file name and write the text there. Null if cancelled or failed. */
+async function saveCopy(): Promise<string | null> {
   const target = await saveDialog({
     defaultPath: path ?? undefined,
     filters: [{ name: "LaTeX", extensions: ["tex", "bib", "sty", "cls"] }],
   });
-  if (!target) return;
+  if (!target) return null;
+  await writing;
+  dirty = false; // edits made while writing set it back to true
   try {
-    await invoke("write_file", { path: target, contents: view.state.doc.toString() });
+    await invoke("write_file", { path: target, contents: contents(), expected: null }); // the dialog asked about replacing
+    return target;
   } catch (e) {
+    dirty = true;
     error = `Save failed: ${e}`;
-    return render();
+    render();
+    return null;
   }
-  const line = view.state.doc.lineAt(view.state.selection.main.head).number;
+}
+
+/** File → Save As (also the first save of an untitled document). False if cancelled or failed. */
+async function saveAs(): Promise<boolean> {
+  const target = await saveCopy();
+  if (!target) return false;
   if (!root || root === path) root = target;
-  dirty = false;
-  await openPath(target, line); // rebinds texlab to the new file and builds
+  await openPath(target, view.state.doc.lineAt(view.state.selection.main.head).number); // rebinds texlab, builds
+  await refreshTree();
+  return !error;
 }
 
 async function openFile() {
   const picked = await open({
-    filters: [{ name: "LaTeX", extensions: ["tex", "bib", "sty", "cls"] }],
+    filters: [{ name: "LaTeX or zipped project", extensions: ["tex", "bib", "sty", "cls", "zip"] }],
   });
-  if (picked) await openPath(picked);
+  if (picked) await openAny(picked);
 }
 
+/** Open whatever the user picked, dropped or double-clicked: a LaTeX file, a zipped project or a folder. */
+async function openAny(p: string) {
+  if (/\.(tex|bib|sty|cls)$/i.test(p)) return openPath(p);
+  if (!/\.zip$/i.test(p)) return openProject(p);
+  if (!(await leave())) return;
+  flash(`Extracting ${baseName(p)}…`);
+  try {
+    const dir = await invoke<string>("unzip", { path: p });
+    await openProject(dir);
+    flash(`Extracted to ${dir}`);
+  } catch (e) {
+    error = `Couldn't open ${baseName(p)}: ${e}`;
+    render();
+  }
+}
+
+type Listing = { files: string[]; root: string | null };
+
 /** ⌘⇧O: show a folder's LaTeX files in the sidebar and open its main document. */
-// ponytail: the tree is a snapshot; reopen the folder to see files created outside Midad.
 async function openFolder() {
   const dir = await open({ directory: true });
-  if (!dir) return;
+  if (dir) await openProject(dir);
+}
+
+async function openProject(dir: string) {
+  if (!(await leave())) return;
   try {
-    const p = await invoke<{ files: string[]; root: string | null }>("open_project", { dir });
+    const p = await invoke<Listing>("open_project", { dir });
     project = { dir, files: p.files };
+    filesEl.hidden = false;
     renderTree();
-    if (p.root) {
-      root = `${dir}/${p.root}`;
-      await openPath(root);
-    }
+    root = p.root && `${dir}/${p.root}`; // never keep building the previous project
+    if (root) await openPath(root);
+    else await newFile();
   } catch (e) {
     error = `Open folder failed: ${e}`;
   }
   render();
 }
 
+/** Pick up files created, renamed or deleted since the sidebar was drawn. */
+async function refreshTree() {
+  if (!project) return;
+  const { dir } = project;
+  const p = await invoke<Listing>("open_project", { dir }).catch(() => null); // folder gone: keep the old list
+  if (!p || project.dir !== dir || p.files.join("\n") === project.files.join("\n")) return;
+  project.files = p.files;
+  renderTree();
+  render();
+}
+
 /** Sidebar: nested <details> per folder (native disclosure), one button per file. */
 function renderTree() {
-  filesEl.hidden = !project;
   if (!project) return;
   type Node = { [name: string]: Node | string };
   const tree: Node = {};
@@ -224,41 +335,70 @@ filesEl.addEventListener("click", (e) => {
   if (rel && project) openPath(`${project.dir}/${rel}`);
 });
 
+/** Text of a file that isn't UTF-8, converted by the encoding the user picks; null if cancelled. */
+async function readLegacy(p: string): Promise<string | null> {
+  const choice = await message(
+    `“${baseName(p)}” isn't UTF-8 text, so Midad must convert it. Which encoding does it use? It is saved as UTF-8 once you edit it.`,
+    { title: "Old text encoding", buttons: { yes: "Western (Windows-1252)", no: "Arabic (Windows-1256)", cancel: "Cancel" } },
+  );
+  const encoding = { "Western (Windows-1252)": "windows-1252", "Arabic (Windows-1256)": "windows-1256" }[choice as string];
+  return encoding ? new TextDecoder(encoding).decode(await invoke<ArrayBuffer>("read_bytes", { path: p })) : null;
+}
+
+let opening = 0; // the latest openPath wins if several overlap
 async function openPath(p: string, line?: number, buildAfter = true) {
-  await save();
+  if (!(await leave())) return;
+  const mine = ++opening;
+  const had = stamp;
   try {
-    const text = await invoke<string>("read_file", { path: p });
-    const { texlab } = await import("./lsp"); // texlab starts with the first opened file
-    buildProblems = [];
-    lspDiags = [];
-    view.setState(EditorState.create({
-      doc: text,
-      extensions: [
-        extensions,
-        editorTheme(),
-        await texlab(p, {
-          diagnostics: (d) => ((lspDiags = d), refreshDiagnostics()),
-          // F12 into another file: open it here, then the LSP client moves the cursor
-          display: async (target) => (await openPath(target, undefined, false), path === target ? view : null),
-        }),
-      ],
-    }));
-    path = p;
-    dirty = false;
-    error = "";
+    const file = await invoke<{ text: string | null; stamp: string }>("read_file", { path: p });
+    const text = file.text ?? (await readLegacy(p));
+    if (text === null) return;
+    const { start, texlab } = await import("./lsp"); // texlab starts with the first opened file
+    await start();
+    if (mine !== opening) return;
+    await writing;
+    while (dirty) if (!(await leave())) return; // typed while the file was loading
+    if (mine !== opening) return;
+    // Reopening the current file, and those edits were just saved to it: read it again.
+    if (p === path && stamp !== had) return void openPath(p, line, buildAfter);
+    const lsp = texlab(p, {
+      diagnostics: (d) => ((lspDiags = d), refreshDiagnostics()),
+      // F12 into another file: open it here, then the LSP client moves the cursor
+      display: async (target) => (await openPath(target, undefined, false), path === target ? view : null),
+    });
+    if (path) states.set(path, view.state);
+    const before = states.get(p);
+    show(p, before?.doc.eq(before.toText(text)) ? before : EditorState.create({ doc: text, extensions: [extensions, editorTheme(), lsp] }));
+    refreshDiagnostics(); // a remembered state still shows old ones
+    crlf = text.includes("\r\n");
+    stamp = file.stamp;
     // Which document to build: "% !TEX root = ..." wins, then a file with \documentclass;
     // \input parts (and .bib files) keep building the current main document.
     const magic = magicRoot(p, text);
+    const related = root && (isInside(p, root.slice(0, root.lastIndexOf("/"))) || (project && isInside(p, project.dir)));
     if (magic) root = magic;
-    else if (/\\documentclass/.test(text)) root = p;
-    else if (!root && p.endsWith(".tex")) root = p;
+    else if (/^[^%\n]*\\documentclass/m.test(text)) root = p;
+    else if (!related && p.endsWith(".tex")) root = p;
     if (line) goToLine(line);
+    view.focus();
     if (buildAfter) build();
     emit("open", { path: p, text });
   } catch (e) {
     error = `Open failed: ${e}`;
   }
   render();
+}
+
+/** Back from another app: reload the open file if it changed there and has no unsaved edits. */
+async function syncWithDisk() {
+  await refreshTree();
+  const p = path;
+  const before = opening;
+  if (!p || dirty || conflict) return;
+  const file = await invoke<{ stamp: string }>("read_file", { path: p }).catch(() => null); // deleted: keep the text
+  if (!file || p !== path || dirty || opening !== before || file.stamp === stamp) return;
+  await openPath(p, view.state.doc.lineAt(view.state.selection.main.head).number);
 }
 
 function goToLine(n: number) {
@@ -301,19 +441,30 @@ async function build() {
     logEl.textContent = b.log;
     const problems = parseLog(b.log);
     buildProblems = problems.filter((p) => path && isFile(path, p.file));
+    const missing = b.ok ? undefinedKeys(b.log) : [];
+    for (const { kind, key, line } of missing) {
+      // TeX names no file: mark it only if the open file has that key on that line.
+      if (line <= view.state.doc.lines && view.state.doc.line(line).text.includes(key)) {
+        buildProblems.push({ severity: "warning", file: "", line, message: `Undefined \\${kind}`, token: key });
+      }
+    }
     refreshDiagnostics();
     const err = problems.find((p) => p.severity === "error");
     const warnings = problems.filter((p) => p.severity === "warning").length;
+    const errors = problems.filter((p) => p.severity === "error").length;
+    const where = err && `${err.file}:${err.line}: ${err.message} ${err.token ?? ""}`;
     if (b.ok) {
       const { showPdf, onSyncClick } = await import("./pdf"); // pdf.js loads on first build, not at startup
       await showPdf(await invoke<ArrayBuffer>("read_bytes", { path: b.pdf }));
       onSyncClick(syncFromPdf);
       pdfPath = b.pdf;
-      buildMsg = `Built in ${(b.ms / 1000).toFixed(1)}s` + (warnings ? ` · ${warnings} warning${warnings > 1 ? "s" : ""}` : "");
+      // TeX went on after its errors, so the PDF is there but may be wrong in those places.
+      buildMsg = (err ? `Built with ${errors} error${errors > 1 ? "s" : ""}: ${where}` : `Built in ${(b.ms / 1000).toFixed(1)}s`) + (warnings ? ` · ${warnings} warning${warnings > 1 ? "s" : ""}` : "") +
+        (missing.length ? ` · Undefined: ${[...new Set(missing.map((m) => `\\${m.kind}{${m.key}}`))].join(", ")}` : "");
     } else if (err) {
-      buildMsg = `Error in ${err.file}:${err.line}: ${err.message} ${err.token ?? ""}`;
+      buildMsg = `Error in ${where}`;
     } else {
-      buildMsg = "Build failed: " + (b.log.split("\n").find((l) => /error/i.test(l)) ?? "see log");
+      buildMsg = "Build failed: " + (explain(b.log) ?? b.log.split("\n").find((l) => /error/i.test(l)) ?? "see log");
     }
     emit("build", { ok: b.ok, ms: b.ms, pdf: b.pdf });
   } catch (e) {
@@ -360,8 +511,18 @@ function showPdf(reveal: boolean) {
   invoke("show_pdf", { path: pdfPath, reveal }).catch((e) => flash(`${e}`));
 }
 
-const lspCommand = (name: "jumpToDefinition" | "findReferences" | "renameSymbol" | "formatDocument") =>
+const lspCommand = (name: "jumpToDefinition" | "findReferences") =>
   async () => (await import("@codemirror/lsp-client"))[name](view);
+
+/** Rename and Format report back in the status bar. */
+const lspEdit = (name: "rename" | "format") => async () => {
+  try {
+    const text = await (await import("./lsp"))[name](view);
+    if (text) flash(text);
+  } catch (e) {
+    flash(`${name === "rename" ? "Rename" : "Format"} failed: ${e instanceof Error ? e.message : e}`);
+  }
+};
 
 const zoom = async (step: number | "fit") => pdfPath && (await import("./pdf")).zoom(step);
 
@@ -388,8 +549,8 @@ const menuActions: Record<string, () => unknown> = {
   "next-problem": () => nextDiagnostic(view),
   definition: lspCommand("jumpToDefinition"),
   references: lspCommand("findReferences"),
-  rename: lspCommand("renameSymbol"),
-  format: lspCommand("formatDocument"),
+  rename: lspEdit("rename"),
+  format: lspEdit("format"),
   sidebar: () => project && (filesEl.hidden = !filesEl.hidden),
   preview: () => document.body.classList.toggle("no-preview"),
   "zoom-in": () => zoom(1.1),
@@ -436,8 +597,18 @@ function refreshDiagnostics() {
 
 statusEl.addEventListener("click", () => (logEl.hidden = !logEl.hidden));
 
-// Flush pending edits before the window closes.
-getCurrentWindow().onCloseRequested(() => save());
+// Closing or quitting (⌘Q comes here too): save, or ask about text that can't be saved.
+getCurrentWindow().onCloseRequested(async (e) => {
+  if (!(await leave())) e.preventDefault();
+});
+getCurrentWindow().onDragDropEvent(({ payload }) => payload.type === "drop" && payload.paths[0] && openAny(payload.paths[0]));
+// Opened from Finder or the command line, before or while Midad runs.
+const takeOpened = async () => {
+  const p = await invoke<string | null>("take_opened");
+  if (p) await openAny(p);
+};
+listen("opened", takeOpened).then(takeOpened);
+getCurrentWindow().onFocusChanged(({ payload: focused }) => focused && syncWithDisk());
 
 render();
 view.focus();

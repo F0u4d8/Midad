@@ -9,7 +9,8 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "test": "node --test src/*.test.ts",
-    "fetch-tools": "sh scripts/fetch-tools.sh"
+    "fetch-tools": "sh scripts/fetch-tools.sh",
+    "test:ui": "node --test tests/ui.test.mjs"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.20.4",
@@ -29,6 +30,7 @@
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2",
+    "playwright-core": "^1.66.1",
     "typescript": "~6.0.3",
     "vite": "^8.0.16"
   }

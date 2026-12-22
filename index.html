@@ -42,7 +42,7 @@
       @keyframes sync-fade { 60% { opacity: 1; } 100% { opacity: 0; } }
       .no-preview #preview { display: none; }
       .no-preview #editor { flex: 1; max-width: none; resize: none; border-right: 0; }
-      #log { position: absolute; inset: auto 0 0 0; max-height: 45%; margin: 0; overflow: auto;
+      #log { flex-shrink: 0; max-height: 40%; box-sizing: border-box; margin: 0; overflow: auto;
              padding: 8px 10px; background: #1e1e1e; color: #ddd; font: 12px/1.5 ui-monospace, Menlo, monospace;
              white-space: pre-wrap; }
       #status { padding: 3px 10px; border-top: 1px solid var(--line); color: var(--muted); cursor: default;
@@ -57,9 +57,9 @@
       <div id="editor"></div>
       <div id="preview">
         <div id="pdf"><div class="pdfViewer"></div></div>
-        <pre id="log" hidden></pre>
       </div>
     </div>
+    <pre id="log" hidden></pre>
     <div id="status" title="Click to show/hide the build log"></div>
   </body>
 </html>

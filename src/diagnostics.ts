@@ -32,3 +32,29 @@ export function isFile(path: string, file: string): boolean {
   const p = norm(path), f = norm(file);
   return p === f || p.endsWith("/" + f);
 }
+
+export type Undefined = { kind: "ref" | "cite"; key: string; line: number };
+
+/**
+ * \ref / \cite keys nothing defines, from the engine output. Only the last TeX pass counts:
+ * earlier passes report every reference. TeX doesn't say which file the line belongs to.
+ */
+export function undefinedKeys(log: string): Undefined[] {
+  const passes = log.split(/^Output written on .*$/m);
+  const last = (passes.length > 1 ? passes[passes.length - 2] : log)
+    .replace(/^(.{79})\n/gm, "$1"); // TeX wraps its output at 79 columns
+  const out = new Map<string, Undefined>();
+  for (const [, kind, key, line] of last.matchAll(/LaTeX Warning: (Reference|Citation) [`'](.+?)' on page .*?undefined on input line (\d+)/g)) {
+    const u: Undefined = { kind: kind === "Reference" ? "ref" : "cite", key, line: +line };
+    out.set(`${u.kind} ${key} ${line}`, u);
+  }
+  return [...out.values()];
+}
+
+/** Known failures whose raw message doesn't tell the user what to do. */
+export function explain(log: string): string | null {
+  if (/No such file or directory \(os error 2\)/.test(log) && /biblatex\.sty/.test(log)) {
+    return "biblatex needs the biber program (version 2.17), which isn't installed. Install it, or use \\bibliography with BibTeX";
+  }
+  return null;
+}

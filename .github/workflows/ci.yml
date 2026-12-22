@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: macos-latest # Apple Silicon; Midad only ships for macOS so far
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            src-tauri/target
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src-tauri/Cargo.lock') }}
+      - uses: actions/cache@v4
+        with:
+          path: |
+            src-tauri/binaries
+            ~/Library/Caches/TectonicProject.Tectonic
+          key: tex-${{ runner.arch }}-${{ hashFiles('scripts/fetch-tools.sh', 'tests/ui.test.mjs') }}
+      - run: npm ci
+      - run: npm run fetch-tools
+      - run: npm test
+      - run: npm run build # type-checks; the Rust and UI tests need dist/
+      - run: npx playwright-core install webkit
+      - run: npm run test:ui
+      - run: cargo test --locked
+        working-directory: src-tauri

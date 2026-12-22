@@ -19,6 +19,7 @@
       }
     ],
     "security": {
+      "dangerousDisableAssetCspModification": ["style-src"],
       "csp": {
         "default-src": "'self'",
         "connect-src": "'self' ipc: http://ipc.localhost ws://localhost:1420",
@@ -46,6 +47,19 @@
     "externalBin": [
       "binaries/tectonic",
       "binaries/texlab"
+    ],
+    "fileAssociations": [
+      {
+        "ext": ["tex", "bib", "sty", "cls"],
+        "name": "LaTeX source",
+        "role": "Editor"
+      },
+      {
+        "ext": ["zip"],
+        "name": "Zipped LaTeX project",
+        "role": "Viewer",
+        "rank": "Alternate"
+      }
     ],
     "category": "Productivity",
     "shortDescription": "A light, fast LaTeX editor",

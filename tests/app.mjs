@@ -1,0 +1,245 @@
+// Runs the built frontend (dist/) in WebKit, the engine Midad uses on macOS, with the Rust side
+// replaced by a small stand-in that works on real files in a temporary folder.
+// texlab and Tectonic are the real bundled programs.
+import assert from "node:assert";
+import { execFile, execFileSync, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { webkit } from "playwright-core";
+
+const REPO = path.resolve(import.meta.dirname, "..");
+const TRIPLE = `${process.arch === "arm64" ? "aarch64" : "x86_64"}-apple-darwin`;
+const tool = (name) => path.join(REPO, `src-tauri/binaries/${name}-${TRIPLE}`);
+const TYPES = { ".html": "text/html", ".css": "text/css", ".js": "text/javascript", ".mjs": "text/javascript", ".svg": "image/svg+xml" };
+const stamp = (data) => createHash("md5").update(data).digest("hex");
+const isSource = (f) => /\.(tex|bib|sty|cls)$/.test(f);
+
+let server, browser, url;
+
+export async function start() {
+  assert(fs.existsSync(path.join(REPO, "dist/index.html")), "run `npm run build` first");
+  server = http.createServer((req, res) => {
+    const file = path.join(REPO, "dist", req.url === "/" ? "index.html" : decodeURIComponent(req.url));
+    fs.readFile(file, (err, data) => {
+      res.writeHead(err ? 404 : 200, { "content-type": TYPES[path.extname(file)] ?? "application/octet-stream" });
+      res.end(data);
+    });
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  url = `http://127.0.0.1:${server.address().port}/`;
+  browser = await webkit.launch();
+}
+
+export async function stop() {
+  await browser?.close();
+  server?.close();
+}
+
+/** Check until it holds; fails with the last value after `ms`. */
+export async function until(what, check, ms = 10_000) {
+  let last;
+  for (const end = Date.now() + ms; Date.now() < end; ) {
+    last = await check();
+    if (last === true) return;
+    await new Promise((done) => setTimeout(done, 50));
+  }
+  assert.fail(`${what} (last: ${JSON.stringify(last)})`);
+}
+
+/**
+ * Open Midad in a new window. `files` ({name: text or Buffer}) go to a temporary folder.
+ * Real Tectonic builds only with `tex: true`; otherwise builds do nothing, which is faster.
+ */
+export async function launch(t, files = {}, { tex = false, opened = null } = {}) {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "midad-ui-")));
+  const at = (name) => path.join(dir, name);
+  const write = (name, data) => {
+    fs.mkdirSync(path.dirname(at(name)), { recursive: true });
+    fs.writeFileSync(at(name), data);
+  };
+  for (const [name, data] of Object.entries(files)) write(name, data);
+
+  const app = {
+    dir, at, write,
+    read: (name) => fs.readFileSync(at(name), "utf8"),
+    picks: [], // answers for file dialogs
+    answers: [], // buttons for message dialogs; Cancel when empty
+    asked: [], // titles of the message dialogs shown
+    builds: [],
+    diskFull: false,
+    slowRead: 0,
+    closed: false,
+    errors: [],
+    opened: opened && at(opened),
+  };
+  const context = await browser.newContext({ viewport: { width: 1200, height: 800 } });
+  const page = (app.page = await context.newPage());
+  page.on("pageerror", (e) => app.errors.push(e.message));
+
+  let texlab;
+  const commands = {
+    async read_file({ path: p }) {
+      const data = fs.readFileSync(p);
+      if (app.slowRead) await new Promise((done) => setTimeout(done, app.slowRead));
+      let text = null;
+      try {
+        text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(data);
+      } catch {} // not UTF-8
+      return { text, stamp: stamp(data) };
+    },
+    read_bytes: ({ path: p }) => ({ base64: fs.readFileSync(p).toString("base64") }),
+    write_file({ path: p, contents, expected }) {
+      if (app.diskFull) throw "disk full";
+      if (expected && fs.existsSync(p) && stamp(fs.readFileSync(p)) !== expected) throw "conflict";
+      fs.writeFileSync(p, contents);
+      return stamp(contents);
+    },
+    // Root detection has its own Rust test; this only needs the simple cases.
+    open_project({ dir: d }) {
+      const found = fs.readdirSync(d, { recursive: true }).filter(isSource).sort();
+      return { files: found, root: found.find((f) => f === "main.tex") ?? null };
+    },
+    unzip({ path: p }) {
+      const out = p.replace(/\.zip$/, "");
+      try {
+        execFileSync("/usr/bin/ditto", ["-x", "-k", p, out], { stdio: "ignore" });
+      } catch {
+        throw "not a readable zip file";
+      }
+      return out;
+    },
+    build({ path: p }) {
+      app.builds.push(path.relative(dir, p));
+      const pdf = p.replace(/tex$/, "pdf");
+      if (!tex) return { ok: false, pdf, log: "", ms: 0 };
+      const args = ["--synctex", "--chatter", "minimal", "--print", "-Z", "continue-on-errors",
+        "-Z", `search-path=${REPO}/src-tauri/texmf`, p];
+      return new Promise((done) => execFile(tool("tectonic"), args, (err, out, log) => done({ ok: !err, pdf, log: log + out, ms: 0 })));
+    },
+    lsp_send({ message }) {
+      if (!texlab) {
+        texlab = spawn(tool("texlab"), [], { stdio: ["pipe", "pipe", "ignore"] });
+        let buf = Buffer.alloc(0);
+        texlab.stdout.on("data", (chunk) => {
+          buf = Buffer.concat([buf, chunk]);
+          for (;;) {
+            const head = buf.indexOf("\r\n\r\n");
+            if (head < 0) return;
+            const end = head + 4 + Number(/Content-Length: (\d+)/.exec(buf.subarray(0, head))[1]);
+            if (buf.length < end) return;
+            app.fire("lsp", buf.subarray(head + 4, end).toString()).catch(() => {}); // window closed
+            buf = buf.subarray(end);
+          }
+        });
+      }
+      texlab.stdin.write(`Content-Length: ${Buffer.byteLength(message)}\r\n\r\n${message}`);
+    },
+    take_opened() {
+      const p = app.opened;
+      app.opened = null;
+      return p;
+    },
+    plugin_info: () => ({
+      errors: [],
+      snippets: [
+        { trigger: "sec", body: "\\section{${1:title}}\n${2}" },
+        { trigger: "item", body: "\\begin{itemize}\n\t\\item ${1}\n\\end{itemize}" },
+        { trigger: "frac", body: "\\frac{${1}}{${2}}" },
+      ],
+    }),
+    plugin_emit: () => [],
+    "plugin:dialog|open": () => app.picks.shift() ?? null,
+    "plugin:dialog|save": () => app.picks.shift() ?? null,
+    "plugin:dialog|message"({ title }) {
+      app.asked.push(title);
+      return app.answers.shift() ?? "Cancel";
+    },
+    "plugin:window|destroy"() {
+      app.closed = true;
+    },
+  };
+  await page.exposeFunction("backend", async (name, args) => {
+    try {
+      return { value: (await commands[name]?.(args)) ?? null };
+    } catch (e) {
+      return { error: String(e) };
+    }
+  });
+  await page.addInitScript(() => {
+    const callbacks = {}, listeners = {};
+    let next = 1;
+    window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
+    window.__TAURI_INTERNALS__ = {
+      metadata: { currentWindow: { label: "main" }, currentWebview: { windowLabel: "main", label: "main" } },
+      transformCallback: (fn) => ((callbacks[next] = fn), next++),
+      unregisterCallback() {},
+      async invoke(name, args = {}) {
+        if (name === "plugin:event|listen") {
+          (listeners[args.event] ??= []).push(args.handler);
+          return args.handler;
+        }
+        const { value, error } = await window.backend(name, args);
+        if (error !== undefined) throw error;
+        return value?.base64 ? Uint8Array.from(atob(value.base64), (c) => c.charCodeAt(0)).buffer : value;
+      },
+    };
+    window.fire = (event, payload) => (listeners[event] ?? []).forEach((id) => callbacks[id]({ event, id, payload }));
+    window.listening = (event) => !!listeners[event];
+  });
+
+  Object.assign(app, {
+    fire: (event, payload = null) => page.evaluate(([e, p]) => window.fire(e, p), [event, payload]),
+    menu: (id) => app.fire("menu", id),
+    close: () => app.fire("tauri://close-requested"),
+    drop: (name) => app.fire("tauri://drag-drop", { paths: [at(name)], position: { x: 1, y: 1 } }),
+    text: () => page.$$eval(".cm-line", (lines) => lines.map((l) => l.textContent).join("\n")),
+    status: () => page.textContent("#status"),
+    popup: () => page.$$eval(".cm-tooltip-autocomplete li .cm-completionLabel", (l) => l.map((x) => x.textContent)),
+    async type(text) {
+      await page.focus(".cm-content");
+      await page.keyboard.type(text, { delay: 15 });
+    },
+    async typeAtEnd(text) {
+      await page.focus(".cm-content");
+      await page.keyboard.press("Meta+ArrowDown");
+      await app.type(text);
+    },
+    /** Put the cursor inside the first occurrence of `word`. */
+    async cursorIn(word) {
+      await page.evaluate((w) => {
+        const content = document.querySelector(".cm-content");
+        const walk = document.createTreeWalker(content, NodeFilter.SHOW_TEXT);
+        for (let n; (n = walk.nextNode()); ) {
+          const i = n.data.indexOf(w);
+          if (i < 0) continue;
+          content.focus();
+          return getSelection().collapse(n, i + 1);
+        }
+        throw new Error(`"${w}" is not in the editor`);
+      }, word);
+      await page.waitForTimeout(100); // CodeMirror reads the selection asynchronously
+    },
+    shows: (what) => until(`status shows ${what}`, async () => (await app.status()).includes(what) || (await app.status()),
+      tex ? 240_000 : undefined), // Tectonic's first run downloads packages
+    async open(name) {
+      app.picks.push(at(name));
+      await app.menu(isSource(name) || name.endsWith(".zip") ? "open" : "open-folder");
+      if (isSource(name)) await app.shows(at(name));
+    },
+    async click(name) {
+      await page.click(`#files button[data-path="${name}"]`);
+    },
+  });
+  t.after(async () => {
+    await context.close();
+    texlab?.kill();
+    fs.rmSync(dir, { recursive: true, force: true }); // the mkdtemp folder made above
+    assert.deepEqual(app.errors, [], "uncaught errors in the page");
+  });
+  await page.goto(url);
+  await until("Midad has started", () => page.evaluate(() => window.listening("opened") && window.listening("menu")));
+  return app;
+}

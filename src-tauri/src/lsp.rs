@@ -4,7 +4,7 @@
 use tauri::{AppHandle, Emitter, State};
 use tokio::{
     io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
-    process::{ChildStdin, Command},
+    process::ChildStdin,
     sync::Mutex,
 };
 
@@ -26,7 +26,7 @@ pub async fn lsp_send(message: String, app: AppHandle, lsp: State<'_, Lsp>) -> R
 }
 
 fn start(app: AppHandle) -> Result<ChildStdin, String> {
-    let mut child = Command::new(crate::tool("texlab"))
+    let mut child = crate::command("texlab")
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())

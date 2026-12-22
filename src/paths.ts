@@ -12,3 +12,6 @@ export function magicRoot(path: string, text: string): string | null {
   const rel = text.match(/^%\s*!TE?X\s+root\s*=\s*(.+?)\s*$/im)?.[1];
   return rel ? resolveFrom(path, rel) : null;
 }
+
+/** Is `path` inside folder `dir` (at any depth)? */
+export const isInside = (path: string, dir: string) => path.startsWith(dir.replace(/\/$/, "") + "/");

@@ -4,7 +4,7 @@
 use crate::plugins::Command;
 use tauri::{
     menu::{AboutMetadata, MenuBuilder, MenuItem, MenuItemBuilder, SubmenuBuilder},
-    AppHandle, Emitter,
+    AppHandle, Emitter, Manager,
 };
 use tauri_plugin_opener::OpenerExt;
 
@@ -40,7 +40,8 @@ pub fn build(app: &AppHandle, plugins: &[Command]) -> tauri::Result<()> {
         .hide_others()
         .show_all()
         .separator()
-        .quit()
+        // Not the predefined Quit: that one ends the app without asking about unsaved text.
+        .item(&i("quit", "Quit Midad", Some("CmdOrCtrl+Q"))?)
         .build()?;
 
     let file = SubmenuBuilder::new(app, "File")
@@ -132,6 +133,10 @@ pub fn build(app: &AppHandle, plugins: &[Command]) -> tauri::Result<()> {
 
 pub fn on_event(app: &AppHandle, id: &str) {
     match id {
+        "quit" => match app.get_webview_window("main") {
+            Some(w) => drop(w.close()), // the frontend saves or asks first (onCloseRequested)
+            None => app.exit(0),
+        },
         "help-github" => drop(app.opener().open_url(GITHUB, None::<&str>)),
         "help-plugins" => drop(app.opener().open_url(PLUGIN_DOCS, None::<&str>)),
         _ => match id.strip_prefix("plugin:") {

@@ -1,0 +1,18 @@
+% Times for XeTeX (Tectonic). Classic packages and classes such as IEEEtran ask for the family
+% `ptm', which has no Unicode version, so LaTeX would fall back to Computer Modern.
+% TeX Gyre Termes has the same metrics.
+\ProvidesFile{tuptm.fd}[2026/12/22 Midad: Times as TeX Gyre Termes]
+\DeclareFontFamily{TU}{ptm}{}
+\DeclareFontShape{TU}{ptm}{m}{n}{<-> \UnicodeFontFile{texgyretermes-regular}{\UnicodeFontTeXLigatures }}{}
+\DeclareFontShape{TU}{ptm}{m}{it}{<-> \UnicodeFontFile{texgyretermes-italic}{\UnicodeFontTeXLigatures }}{}
+\DeclareFontShape{TU}{ptm}{m}{sc}{<-> \UnicodeFontFile{texgyretermes-regular}{\UnicodeFontTeXLigatures +smcp;}}{}
+\DeclareFontShape{TU}{ptm}{m}{sl}{<->ssub * ptm/m/it}{}
+\DeclareFontShape{TU}{ptm}{b}{n}{<-> \UnicodeFontFile{texgyretermes-bold}{\UnicodeFontTeXLigatures }}{}
+\DeclareFontShape{TU}{ptm}{b}{it}{<-> \UnicodeFontFile{texgyretermes-bolditalic}{\UnicodeFontTeXLigatures }}{}
+\DeclareFontShape{TU}{ptm}{b}{sc}{<-> \UnicodeFontFile{texgyretermes-bold}{\UnicodeFontTeXLigatures +smcp;}}{}
+\DeclareFontShape{TU}{ptm}{b}{sl}{<->ssub * ptm/b/it}{}
+\DeclareFontShape{TU}{ptm}{bx}{n}{<->ssub * ptm/b/n}{}
+\DeclareFontShape{TU}{ptm}{bx}{it}{<->ssub * ptm/b/it}{}
+\DeclareFontShape{TU}{ptm}{bx}{sc}{<->ssub * ptm/b/sc}{}
+\DeclareFontShape{TU}{ptm}{bx}{sl}{<->ssub * ptm/b/it}{}
+\endinput
