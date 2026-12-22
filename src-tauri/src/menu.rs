@@ -3,7 +3,7 @@
 
 use crate::plugins::Command;
 use tauri::{
-    menu::{AboutMetadata, MenuBuilder, MenuItem, MenuItemBuilder, SubmenuBuilder},
+    menu::{AboutMetadata, MenuBuilder, MenuItem, MenuItemBuilder, Submenu, SubmenuBuilder},
     AppHandle, Emitter, Manager,
 };
 use tauri_plugin_opener::OpenerExt;
@@ -34,6 +34,8 @@ pub fn build(app: &AppHandle, plugins: &[Command]) -> tauri::Result<()> {
     let app_menu = SubmenuBuilder::new(app, "Midad")
         .about(Some(about))
         .separator()
+        .item(&i("settings", "Settings…", Some("CmdOrCtrl+,"))?)
+        .separator()
         .services()
         .separator()
         .hide()
@@ -44,14 +46,23 @@ pub fn build(app: &AppHandle, plugins: &[Command]) -> tauri::Result<()> {
         .item(&i("quit", "Quit Midad", Some("CmdOrCtrl+Q"))?)
         .build()?;
 
+    let templates = SubmenuBuilder::new(app, "New from Template")
+        .item(&i("template-article", "Article", None)?)
+        .item(&i("template-arabic", "Arabic Article", None)?)
+        .item(&i("template-mixed", "Arabic and English Article", None)?)
+        .build()?;
+    let recent = Submenu::with_id(app, "recent", "Open Recent", true)?; // filled by set_recent
     let file = SubmenuBuilder::new(app, "File")
         .item(&i("new", "New", Some("CmdOrCtrl+N"))?)
+        .item(&templates)
         .item(&i("open", "Open…", Some("CmdOrCtrl+O"))?)
         .item(&i("open-folder", "Open Folder…", Some("CmdOrCtrl+Shift+O"))?)
+        .item(&recent)
         .separator()
         .item(&i("save", "Save", Some("CmdOrCtrl+S"))?)
         .item(&i("save-as", "Save As…", Some("CmdOrCtrl+Shift+S"))?)
         .separator()
+        .item(&i("export", "Export for Submission…", None)?)
         .item(&i("open-pdf", "Open PDF in Default App", None)?)
         .item(&i("reveal-pdf", "Show PDF in Finder", None)?)
         .separator()
@@ -73,6 +84,11 @@ pub fn build(app: &AppHandle, plugins: &[Command]) -> tauri::Result<()> {
         .item(&i("goto-line", "Go to Line…", Some("CmdOrCtrl+L"))?)
         .separator()
         .item(&i("comment", "Toggle Comment", Some("CmdOrCtrl+/"))?)
+        .item(&i("add-doi", "Add Citation from DOI…", Some("CmdOrCtrl+Shift+R"))?)
+        .item(&i("spelling", "Next Misspelled Word", Some("CmdOrCtrl+;"))?)
+        .separator()
+        .item(&i("other-language", "Insert Arabic/English Text", Some("CmdOrCtrl+Shift+E"))?)
+        .item(&i("flip-line", "Flip Line Direction", Some("CmdOrCtrl+Shift+D"))?)
         .build()?;
 
     let build = SubmenuBuilder::new(app, "Build")
@@ -93,6 +109,7 @@ pub fn build(app: &AppHandle, plugins: &[Command]) -> tauri::Result<()> {
         .item(&i("sidebar", "Show/Hide Sidebar", Some("CmdOrCtrl+Alt+S"))?)
         .item(&i("preview", "Show/Hide PDF", Some("CmdOrCtrl+Alt+P"))?)
         .separator()
+        .item(&i("find-pdf", "Find in PDF…", Some("CmdOrCtrl+Alt+F"))?)
         .item(&i("zoom-in", "Zoom In PDF", Some("CmdOrCtrl+="))?)
         .item(&i("zoom-out", "Zoom Out PDF", Some("CmdOrCtrl+-"))?)
         .item(&i("zoom-fit", "Fit PDF to Width", Some("CmdOrCtrl+0"))?)
@@ -128,7 +145,25 @@ pub fn build(app: &AppHandle, plugins: &[Command]) -> tauri::Result<()> {
         .items(&[&app_menu, &file, &edit, &build, &view, &plugin_menu, &window, &help])
         .build()?;
     app.set_menu(menu)?;
+    app.manage(Recent(recent));
     Ok(())
+}
+
+pub struct Recent(Submenu<tauri::Wry>);
+
+/// File → Open Recent, newest first.
+#[tauri::command]
+pub fn set_recent(paths: Vec<String>, app: AppHandle, recent: tauri::State<'_, Recent>) -> Result<(), String> {
+    let fill = || -> tauri::Result<()> {
+        while recent.0.remove_at(0)?.is_some() {}
+        for p in &paths {
+            let name = p.rsplit('/').next().unwrap_or(p);
+            let folder = p.strip_suffix(name).unwrap_or("").trim_end_matches('/').rsplit('/').next().unwrap_or("");
+            recent.0.append(&item(&app, &format!("recent:{p}"), &format!("{name} — {folder}").replace('&', "&&"), None)?)?;
+        }
+        recent.0.append(&item(&app, "clear-recent", "Clear Menu", None)?)
+    };
+    fill().map_err(|e| e.to_string())
 }
 
 pub fn on_event(app: &AppHandle, id: &str) {
@@ -139,10 +174,15 @@ pub fn on_event(app: &AppHandle, id: &str) {
         },
         "help-github" => drop(app.opener().open_url(GITHUB, None::<&str>)),
         "help-plugins" => drop(app.opener().open_url(PLUGIN_DOCS, None::<&str>)),
-        _ => match id.strip_prefix("plugin:") {
-            Some(name) => drop(app.emit("plugin:command", name)),
-            None => drop(app.emit("menu", id)),
-        },
+        _ => {
+            if let Some(name) = id.strip_prefix("plugin:") {
+                let _ = app.emit("plugin:command", name);
+            } else if let Some(path) = id.strip_prefix("recent:") {
+                let _ = app.emit("recent", path);
+            } else {
+                let _ = app.emit("menu", id);
+            }
+        }
     }
 }
 

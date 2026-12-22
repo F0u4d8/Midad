@@ -1,6 +1,6 @@
 // The legacy build also runs on the older WebKit of macOS versions before the newest one.
 import { GlobalWorkerOptions, getDocument, type PDFDocumentLoadingTask } from "pdfjs-dist/legacy/build/pdf.mjs";
-import { EventBus, PDFLinkService, PDFViewer } from "pdfjs-dist/legacy/web/pdf_viewer.mjs";
+import { EventBus, PDFFindController, PDFLinkService, PDFViewer } from "pdfjs-dist/legacy/web/pdf_viewer.mjs";
 import "pdfjs-dist/legacy/web/pdf_viewer.css";
 import workerSrc from "pdfjs-dist/legacy/build/pdf.worker.min.mjs?url";
 
@@ -10,7 +10,8 @@ const container = document.querySelector<HTMLDivElement>("#pdf")!;
 const eventBus = new EventBus();
 const linkService = new PDFLinkService({ eventBus });
 // PDFViewer only renders visible pages, so long documents stay cheap.
-const viewer = new PDFViewer({ container, eventBus, linkService });
+const findController = new PDFFindController({ eventBus, linkService });
+const viewer = new PDFViewer({ container, eventBus, linkService, findController });
 linkService.setViewer(viewer);
 
 let current: PDFDocumentLoadingTask | null = null;
@@ -36,6 +37,55 @@ container.addEventListener("click", (e) => {
   const [x0, , , y1] = pv.pdfPage.view;
   onSync(page, px - x0, y1 - py);
 });
+
+const bar = document.querySelector<HTMLFormElement>("#pdf-find")!;
+const query = bar.querySelector("input")!;
+const count = bar.querySelector("output")!;
+
+function find(previous: boolean) {
+  eventBus.dispatch("find", {
+    source: bar, type: "again", query: query.value, findPrevious: previous, highlightAll: true,
+    caseSensitive: false, entireWord: false, matchDiacritics: false,
+  });
+}
+type Matches = { matchesCount: { current: number; total: number } };
+const showCount = ({ matchesCount: { current, total } }: Matches) =>
+  (count.textContent = !query.value ? "" : total ? `${current} of ${total}` : "Not found");
+eventBus.on("updatefindmatchescount", showCount);
+eventBus.on("updatefindcontrolstate", showCount);
+
+function closeFind() {
+  bar.hidden = true;
+  eventBus.dispatch("findbarclose", { source: bar });
+}
+bar.addEventListener("submit", (e) => (e.preventDefault(), find(false)));
+bar.addEventListener("click", (e) => {
+  const { value } = e.target as HTMLButtonElement;
+  if (value === "prev") find(true);
+  if (value === "close") closeFind();
+});
+bar.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") closeFind();
+  else if (e.key === "Enter" && e.shiftKey) (e.preventDefault(), find(true));
+});
+
+/** View → Find in PDF. */
+export function openFind() {
+  bar.hidden = false;
+  query.focus();
+  query.select();
+}
+
+/** Draw the first page of a PDF figure, for the image preview. */
+export async function drawPage(data: ArrayBuffer, canvas: HTMLCanvasElement) {
+  const task = getDocument({ data });
+  const page = await (await task.promise).getPage(1);
+  const natural = page.getViewport({ scale: 1 });
+  const viewport = page.getViewport({ scale: Math.min(4, 1600 / Math.max(natural.width, natural.height)) });
+  Object.assign(canvas, { width: viewport.width, height: viewport.height });
+  await page.render({ canvas, viewport }).promise;
+  await task.destroy();
+}
 
 /** View → Zoom In/Out PDF (factor) or Fit Width. */
 export function zoom(step: number | "fit") {

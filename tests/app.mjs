@@ -16,6 +16,7 @@ const tool = (name) => path.join(REPO, `src-tauri/binaries/${name}-${TRIPLE}`);
 const TYPES = { ".html": "text/html", ".css": "text/css", ".js": "text/javascript", ".mjs": "text/javascript", ".svg": "image/svg+xml" };
 const stamp = (data) => createHash("md5").update(data).digest("hex");
 const isSource = (f) => /\.(tex|bib|sty|cls)$/.test(f);
+const isListed = (f) => isSource(f) || /\.(png|eps)$/.test(f);
 
 let server, browser, url;
 
@@ -69,6 +70,14 @@ export async function launch(t, files = {}, { tex = false, opened = null } = {})
     answers: [], // buttons for message dialogs; Cancel when empty
     asked: [], // titles of the message dialogs shown
     builds: [],
+    engines: [], // {texlive, trusted} of each build
+    draft: null,
+    recent: [],
+    started: false,
+    misspelled: ["sentense", "corecte", "كلمةة"],
+    learned: [],
+    bibtex: "", // what doi.org answers
+    exported: null, // result of prepare_export
     diskFull: false,
     slowRead: 0,
     closed: false,
@@ -99,7 +108,7 @@ export async function launch(t, files = {}, { tex = false, opened = null } = {})
     },
     // Root detection has its own Rust test; this only needs the simple cases.
     open_project({ dir: d }) {
-      const found = fs.readdirSync(d, { recursive: true }).filter(isSource).sort();
+      const found = fs.readdirSync(d, { recursive: true }).filter(isListed).sort();
       return { files: found, root: found.find((f) => f === "main.tex") ?? null };
     },
     unzip({ path: p }) {
@@ -111,8 +120,9 @@ export async function launch(t, files = {}, { tex = false, opened = null } = {})
       }
       return out;
     },
-    build({ path: p }) {
+    build({ path: p, texlive, trusted }) {
       app.builds.push(path.relative(dir, p));
+      app.engines.push({ texlive, trusted });
       const pdf = p.replace(/tex$/, "pdf");
       if (!tex) return { ok: false, pdf, log: "", ms: 0 };
       const args = ["--synctex", "--chatter", "minimal", "--print", "-Z", "continue-on-errors",
@@ -151,10 +161,39 @@ export async function launch(t, files = {}, { tex = false, opened = null } = {})
       ],
     }),
     plugin_emit: () => [],
+    create_file({ path: p }) {
+      fs.mkdirSync(path.dirname(p), { recursive: true });
+      fs.writeFileSync(p, "", { flag: "wx" });
+    },
+    rename_path: ({ from, to }) => fs.renameSync(from, to),
+    trash: ({ path: p }) => fs.renameSync(p, at(`trashed-${path.basename(p)}`)),
+    read_draft() {
+      app.started = true;
+      return app.draft;
+    },
+    write_draft({ draft }) {
+      app.draft = draft;
+    },
+    set_recent({ paths }) {
+      app.recent = paths;
+    },
+    has_texlive: () => true,
+    spell_check: ({ words, langs }) => words.filter((w) => app.misspelled.includes(w) && !app.learned.includes(w) && (w === "كلمةة") === langs.includes("ar")),
+    spell_guesses: ({ word }) => (word === "sentense" ? ["sentence"] : []),
+    spell_learn: ({ word }) => app.learned.push(word),
+    fetch_bibtex() {
+      if (!app.bibtex) throw "doi.org doesn't know this DOI";
+      return app.bibtex;
+    },
+    prepare_export: () => app.exported,
+    finish_export({ target }) {
+      fs.writeFileSync(target, "zip");
+    },
     "plugin:dialog|open": () => app.picks.shift() ?? null,
     "plugin:dialog|save": () => app.picks.shift() ?? null,
-    "plugin:dialog|message"({ title }) {
+    "plugin:dialog|message"({ title, message }) {
       app.asked.push(title);
+      app.lastMessage = message;
       return app.answers.shift() ?? "Cancel";
     },
     "plugin:window|destroy"() {
@@ -181,6 +220,10 @@ export async function launch(t, files = {}, { tex = false, opened = null } = {})
           (listeners[args.event] ??= []).push(args.handler);
           return args.handler;
         }
+        if (name === "plugin:menu|new") {
+          window.contextItems = args.options.items;
+          return [1, "menu"];
+        }
         const { value, error } = await window.backend(name, args);
         if (error !== undefined) throw error;
         return value?.base64 ? Uint8Array.from(atob(value.base64), (c) => c.charCodeAt(0)).buffer : value;
@@ -188,6 +231,11 @@ export async function launch(t, files = {}, { tex = false, opened = null } = {})
     };
     window.fire = (event, payload) => (listeners[event] ?? []).forEach((id) => callbacks[id]({ event, id, payload }));
     window.listening = (event) => !!listeners[event];
+    window.choose = (text) => {
+      const item = window.contextItems.find((i) => i.text === text);
+      window.contextItems = null;
+      callbacks[item.handler.id]({ index: 0, message: "" });
+    };
   });
 
   Object.assign(app, {
@@ -197,6 +245,25 @@ export async function launch(t, files = {}, { tex = false, opened = null } = {})
     drop: (name) => app.fire("tauri://drag-drop", { paths: [at(name)], position: { x: 1, y: 1 } }),
     text: () => page.$$eval(".cm-line", (lines) => lines.map((l) => l.textContent).join("\n")),
     status: () => page.textContent("#status"),
+    /** Texts of the native context menu that opened; then pick one with choose(). */
+    async contextMenu() {
+      await until("context menu", () => page.evaluate(() => !!window.contextItems));
+      return page.evaluate(() => window.contextItems.map((i) => i.text));
+    },
+    choose: (text) => page.evaluate((t) => window.choose(t), text),
+    /** Fill in the one-line question dialog. */
+    async answer(text) {
+      await page.fill("dialog[open] input[name=text]", text);
+      await page.keyboard.press("Enter");
+    },
+    /** Start Midad again with the same settings, as after quitting or a crash. */
+    async restart() {
+      app.started = false;
+      texlab?.kill();
+      texlab = null;
+      await page.reload();
+      await ready();
+    },
     popup: () => page.$$eval(".cm-tooltip-autocomplete li .cm-completionLabel", (l) => l.map((x) => x.textContent)),
     async type(text) {
       await page.focus(".cm-content");
@@ -240,6 +307,10 @@ export async function launch(t, files = {}, { tex = false, opened = null } = {})
     assert.deepEqual(app.errors, [], "uncaught errors in the page");
   });
   await page.goto(url);
-  await until("Midad has started", () => page.evaluate(() => window.listening("opened") && window.listening("menu")));
+  await ready();
   return app;
+
+  async function ready() {
+    await until("Midad has started", async () => app.started && (await page.evaluate(() => window.listening("opened") && window.listening("menu"))));
+  }
 }

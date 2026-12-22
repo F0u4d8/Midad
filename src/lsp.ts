@@ -108,6 +108,16 @@ export function texlab(path: string, h: Hooks): Extension {
 }
 
 /**
+ * Tell texlab the new text of a file that isn't in the editor ("" if it's gone). It ignores
+ * disk changes to files that were open before; reopening hands it the text.
+ */
+export function changedOnDisk(path: string, text: string) {
+  const uri = fileUri(path);
+  client?.notification("textDocument/didOpen", { textDocument: { uri, languageId: languageOf(path), version: 0, text } });
+  client?.notification("textDocument/didClose", { textDocument: { uri } });
+}
+
+/**
  * Rename the label or citation key at the cursor in every file that uses it. The library's own
  * renameSymbol only edits open files, which would leave the other files' references broken.
  * Resolves to a message for the user, or null.
@@ -159,10 +169,7 @@ export async function rename(view: EditorView): Promise<string | null> {
   for (const w of writes) {
     try {
       await invoke("write_file", w);
-      // texlab ignores disk changes to files that were open before; reopening hands it the new text.
-      const uri = fileUri(w.path);
-      plugin.client.notification("textDocument/didOpen", { textDocument: { uri, languageId: languageOf(w.path), version: 0, text: w.contents } });
-      plugin.client.notification("textDocument/didClose", { textDocument: { uri } });
+      changedOnDisk(w.path, w.contents);
     } catch (e) {
       failed.push(`${w.path}: ${e}`);
     }

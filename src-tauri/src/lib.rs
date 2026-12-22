@@ -1,7 +1,9 @@
 mod lsp;
+mod mac;
 mod menu;
 mod plugins;
 mod synctex;
+mod tex;
 
 use serde::Serialize;
 use std::{
@@ -10,14 +12,14 @@ use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
-    time::{Instant, SystemTime},
+    time::SystemTime,
 };
 use synctex::{Spot, Synctex};
 use tauri::{
     ipc::Response,
     Emitter, Manager, State,
 };
-use tokio::{process::Command, sync::oneshot};
+use tokio::process::Command;
 
 #[derive(Serialize)]
 struct Source {
@@ -84,7 +86,7 @@ struct Project {
     root: Option<String>, // main document, see find_root
 }
 
-const PROJECT_EXTS: &[&str] = &["tex", "bib", "sty", "cls"];
+const PROJECT_EXTS: &[&str] = &["tex", "bib", "sty", "cls", "bst", "png", "jpg", "jpeg", "gif", "svg", "eps", "pdf"];
 // ponytail: cap for accidental huge folders (e.g. opening $HOME); raise if real projects hit it.
 const MAX_FILES: usize = 2000;
 
@@ -166,6 +168,89 @@ fn drop_links(dir: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Text that isn't in a file yet (untitled, autosave off, failed save), kept in case Midad dies.
+/// None removes it.
+#[tauri::command]
+fn write_draft(draft: Option<String>, app: tauri::AppHandle) -> Result<(), String> {
+    let file = draft_file(&app)?;
+    match draft {
+        Some(d) => atomic_write(&file, d.as_bytes()).map_err(|e| e.to_string()),
+        None if file.exists() => fs::remove_file(file).map_err(|e| e.to_string()),
+        None => Ok(()),
+    }
+}
+
+#[tauri::command]
+fn read_draft(app: tauri::AppHandle) -> Option<String> {
+    fs::read_to_string(draft_file(&app).ok()?).ok()
+}
+
+fn draft_file(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(dir.join("draft.json"))
+}
+
+/// New empty file, with any missing folders. Never replaces one.
+#[tauri::command]
+fn create_file(path: String) -> Result<(), String> {
+    let path = Path::new(&path);
+    fs::create_dir_all(path.parent().ok_or("not a file name")?).map_err(|e| e.to_string())?;
+    match fs::File::create_new(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err("a file with that name already exists".into()),
+        r => r.map(|_| ()).map_err(|e| e.to_string()),
+    }
+}
+
+/// Rename a file or folder. Never replaces another one.
+#[tauri::command]
+fn rename_path(from: String, to: String) -> Result<(), String> {
+    use std::os::unix::fs::MetadataExt;
+    let id = |p: &str| fs::symlink_metadata(p).ok().map(|m| (m.dev(), m.ino()));
+    // The same file under both names: only upper/lower case differs.
+    if id(&to).is_some() && id(&to) != id(&from) {
+        return Err("a file with that name already exists".into());
+    }
+    fs::rename(from, to).map_err(|e| e.to_string())
+}
+
+/// BibTeX entry for a DOI, from doi.org.
+#[tauri::command]
+async fn fetch_bibtex(doi: String) -> Result<String, String> {
+    // ponytail: macOS's curl instead of an HTTP library.
+    let out = Command::new("/usr/bin/curl")
+        .args(["-sSLfg", "--proto", "=https", "--max-time", "20", "--max-filesize", "1000000"])
+        .args(["-H", "Accept: application/x-bibtex", "--"])
+        .arg(doi_url(&doi))
+        .output()
+        .await
+        .map_err(|e| e.to_string())?;
+    if out.status.success() {
+        return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
+    }
+    Err(curl_error(out.status.code(), &String::from_utf8_lossy(&out.stderr)))
+}
+
+fn curl_error(code: Option<i32>, stderr: &str) -> String {
+    match code {
+        _ if stderr.contains("error: 404") => "doi.org doesn't know this DOI".into(), // exit code 22 or 56
+        Some(6 | 7) => "no internet connection".into(),
+        Some(28) => "doi.org took too long to answer".into(),
+        _ => stderr.trim().into(),
+    }
+}
+
+fn doi_url(doi: &str) -> String {
+    let mut url = String::from("https://doi.org/");
+    for b in doi.bytes() {
+        match b {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'/' | b'.' | b'-' | b'_' | b'~' => url.push(b as char),
+            _ => url += &format!("%{b:02X}"),
+        }
+    }
+    url
+}
+
 /// Files handed to Midad by Finder or the command line, until the frontend asks for them.
 #[derive(Default)]
 struct Opened(Mutex<Option<String>>);
@@ -175,7 +260,7 @@ fn take_opened(opened: State<'_, Opened>) -> Option<String> {
     opened.0.lock().unwrap().take()
 }
 
-/// LaTeX sources under `dir`, skipping hidden folders (.git, ...).
+/// LaTeX sources and images under `dir`, skipping hidden folders (.git, ...).
 fn collect(base: &Path, dir: &Path, out: &mut Vec<String>) -> std::io::Result<()> {
     for entry in fs::read_dir(dir)?.flatten() {
         if out.len() >= MAX_FILES {
@@ -187,7 +272,9 @@ fn collect(base: &Path, dir: &Path, out: &mut Vec<String>) -> std::io::Result<()
         }
         if path.is_dir() {
             let _ = collect(base, &path, out); // an unreadable subfolder doesn't hide the rest
-        } else if path.extension().is_some_and(|e| PROJECT_EXTS.iter().any(|x| e == *x)) {
+        } else if path.extension().is_some_and(|e| PROJECT_EXTS.iter().any(|x| e.eq_ignore_ascii_case(x)))
+            && !(path.extension().is_some_and(|e| e == "pdf") && path.with_extension("tex").exists()) // a built document
+        {
             out.push(path.strip_prefix(base).unwrap().to_string_lossy().into_owned());
         }
     }
@@ -200,6 +287,11 @@ fn collect(base: &Path, dir: &Path, out: &mut Vec<String>) -> std::io::Result<()
 pub fn tool(name: &str) -> PathBuf {
     let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
     let beside = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.join(&file)));
+    #[cfg(test)] // tests run from another folder: use the fetched binaries
+    let beside = beside.filter(|p| p.is_file()).or_else(|| {
+        let dir = fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/binaries")).ok()?;
+        dir.flatten().map(|e| e.path()).find(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with(&format!("{name}-{}", std::env::consts::ARCH))))
+    });
     beside
         .into_iter()
         .chain(["/opt/homebrew/bin", "/usr/local/bin"].map(|d| Path::new(d).join(&file)))
@@ -207,110 +299,21 @@ pub fn tool(name: &str) -> PathBuf {
         .unwrap_or_else(|| file.into())
 }
 
+pub fn path_dirs() -> Vec<PathBuf> {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&path)
+        .chain(["/opt/homebrew/bin", "/usr/local/bin", "/Library/TeX/texbin"].map(PathBuf::from))
+        .collect()
+}
+
 /// A bundled helper with a usable PATH, so it finds its own helpers (biber, latexindent)
 /// even when Midad was opened from Finder.
 pub fn command(name: &str) -> Command {
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    let dirs = std::env::split_paths(&path)
-        .chain(["/opt/homebrew/bin", "/usr/local/bin", "/Library/TeX/texbin"].map(PathBuf::from));
     let mut c = Command::new(tool(name));
-    if let Ok(p) = std::env::join_paths(dirs) {
+    if let Ok(p) = std::env::join_paths(path_dirs()) {
         c.env("PATH", p);
     }
     c
-}
-
-/// Cancels the running build when a new one starts.
-#[derive(Default)]
-struct Builds(Mutex<Option<oneshot::Sender<()>>>);
-
-#[derive(Serialize)]
-struct Build {
-    ok: bool,
-    pdf: String,
-    log: String,
-    ms: u128,
-}
-
-/// Files that make Tectonic accept what Overleaf accepts, see each file's header.
-const TEXMF: &[(&str, &str)] = &[
-    ("graphics.cfg", include_str!("../texmf/graphics.cfg")),
-    ("llncs.cls", include_str!("../texmf/llncs.cls")), // Tectonic's copy predates `credits`
-    // Times, Helvetica, Courier, Palatino, New Century Schoolbook, Bookman (IEEEtran needs these)
-    ("tuptm.fd", include_str!("../texmf/tuptm.fd")),
-    ("tuphv.fd", include_str!("../texmf/tuphv.fd")),
-    ("tupcr.fd", include_str!("../texmf/tupcr.fd")),
-    ("tuppl.fd", include_str!("../texmf/tuppl.fd")),
-    ("tupnc.fd", include_str!("../texmf/tupnc.fd")),
-    ("tupbk.fd", include_str!("../texmf/tupbk.fd")),
-];
-
-fn write_texmf(cache: &Path) -> std::io::Result<PathBuf> {
-    let dir = cache.join("texmf");
-    fs::create_dir_all(&dir)?;
-    for (name, text) in TEXMF {
-        let file = dir.join(name);
-        if fs::read(&file).ok().as_deref() != Some(text.as_bytes()) {
-            atomic_write(&file, text.as_bytes())?;
-        }
-    }
-    Ok(dir)
-}
-
-/// Where the PDF goes: next to the source, unless a PDF from another program is already there
-/// (say, the one you submitted). That one is kept and Midad's goes to its cache folder.
-// ponytail: "ours" = has a .synctex.gz beside it; other tools can write one too.
-fn output_dir(tex: &Path, cache: &Path) -> std::io::Result<PathBuf> {
-    if !tex.with_extension("pdf").exists() || tex.with_extension("synctex.gz").exists() {
-        return Ok(tex.parent().unwrap_or(Path::new(".")).to_path_buf());
-    }
-    let dir = cache.join("build").join(stamp(tex.as_os_str().as_encoded_bytes()));
-    fs::create_dir_all(&dir)?;
-    Ok(dir)
-}
-
-/// Compile `path` with Tectonic (PDF + SyncTeX, see output_dir). Like Overleaf, TeX errors
-/// are reported but don't stop the PDF.
-/// Returns Err("cancelled") if a newer build replaced this one.
-// ponytail: Tectonic only; add latexmk when TeX Live support lands.
-#[tauri::command]
-async fn build(path: String, app: tauri::AppHandle, builds: State<'_, Builds>) -> Result<Build, String> {
-    let (cancel, cancelled) = oneshot::channel();
-    if let Some(old) = builds.0.lock().unwrap().replace(cancel) {
-        let _ = old.send(());
-    }
-    let cache = app.path().app_cache_dir().map_err(|e| e.to_string())?;
-    let texmf = write_texmf(&cache).map_err(|e| e.to_string())?;
-    let out_dir = output_dir(Path::new(&path), &cache).map_err(|e| e.to_string())?;
-
-    let start = Instant::now();
-    let child = command("tectonic")
-        .args(["--synctex", "--chatter", "minimal", "--print"]) // --print: undefined \ref/\cite warnings
-        .args(["-Z", "continue-on-errors", "-Z"])
-        .arg(format!("search-path={}", texmf.display()))
-        .arg("--outdir")
-        .arg(&out_dir)
-        .arg(&path)
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .kill_on_drop(true) // dropping the future on cancel kills the process
-        .spawn()
-        .map_err(|e| format!("could not start tectonic: {e}"))?;
-
-    tokio::select! {
-        out = child.wait_with_output() => {
-            let out = out.map_err(|e| e.to_string())?;
-            let log = String::from_utf8_lossy(&out.stderr).into_owned()
-                + &String::from_utf8_lossy(&out.stdout);
-            Ok(Build {
-                ok: out.status.success(),
-                pdf: out_dir.join(Path::new(&path).file_name().unwrap_or_default()).with_extension("pdf").to_string_lossy().into_owned(),
-                log,
-                ms: start.elapsed().as_millis(),
-            })
-        }
-        _ = cancelled => Err("cancelled".into()),
-    }
 }
 
 /// Parsed SyncTeX for the last PDF, reused until the file changes (i.e. the next build).
@@ -377,7 +380,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .manage(Builds::default())
+        .manage(tex::Builds::default())
         .manage(SyncCache::default())
         .manage(Opened(Mutex::new(
             std::env::args_os().nth(1).and_then(|a| Path::new(&a).canonicalize().ok()).map(|p| p.to_string_lossy().into_owned()),
@@ -405,7 +408,20 @@ pub fn run() {
             take_opened,
             read_bytes,
             write_file,
-            build,
+            write_draft,
+            read_draft,
+            create_file,
+            rename_path,
+            fetch_bibtex,
+            mac::trash,
+            mac::spell_check,
+            mac::spell_guesses,
+            mac::spell_learn,
+            tex::build,
+            tex::has_texlive,
+            tex::prepare_export,
+            tex::finish_export,
+            menu::set_recent,
             synctex_edit,
             synctex_view,
             lsp::lsp_send,
@@ -442,11 +458,13 @@ mod tests {
         fs::write(dir.join("paper.tex"), "\\documentclass{article}").unwrap();
         fs::write(dir.join("chapters/one.tex"), "text").unwrap();
         fs::write(dir.join("refs.bib"), "@book{x}").unwrap();
-        fs::write(dir.join("fig.png"), "").unwrap();
+        for f in ["fig.PNG", "paper.pdf", "notes.txt"] {
+            fs::write(dir.join(f), "").unwrap();
+        }
         fs::write(dir.join(".git/x.tex"), "").unwrap();
 
         let p = open_project(dir.to_string_lossy().into()).unwrap();
-        assert_eq!(p.files, ["chapters/one.tex", "paper.tex", "refs.bib"]);
+        assert_eq!(p.files, ["chapters/one.tex", "fig.PNG", "paper.tex", "refs.bib"]);
         assert_eq!(p.root.as_deref(), Some("paper.tex"));
         fs::remove_dir_all(&dir).unwrap();
     }
@@ -470,19 +488,6 @@ mod tests {
         assert_eq!(root().as_deref(), Some("paper.tex"));
         write("main.tex", "\\documentclass{article}", 9000);
         assert_eq!(root().as_deref(), Some("main.tex"));
-        fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn foreign_pdf_is_not_overwritten() {
-        let dir = std::env::temp_dir().join(format!("midad-out-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
-        let (tex, cache) = (dir.join("main.tex"), dir.join("cache"));
-        assert_eq!(output_dir(&tex, &cache).unwrap(), dir); // nothing there yet
-        fs::write(dir.join("main.pdf"), "submitted").unwrap();
-        assert!(output_dir(&tex, &cache).unwrap().starts_with(&cache));
-        fs::write(dir.join("main.synctex.gz"), "").unwrap(); // Midad's own output
-        assert_eq!(output_dir(&tex, &cache).unwrap(), dir);
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -546,6 +551,25 @@ mod tests {
         fs::write(&path, b"caf\xe9").unwrap();
         assert!(read_file(path.clone()).unwrap().text.is_none());
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn creating_and_renaming_never_replace() {
+        let dir = std::env::temp_dir().join(format!("midad-files-{}", std::process::id()));
+        let at = |f: &str| dir.join(f).to_string_lossy().into_owned();
+        create_file(at("new/a.tex")).unwrap();
+        fs::write(at("new/a.tex"), "text").unwrap();
+        create_file(at("b.tex")).unwrap();
+        assert!(create_file(at("new/a.tex")).is_err());
+        assert!(rename_path(at("b.tex"), at("new/a.tex")).is_err());
+        assert_eq!(fs::read_to_string(at("new/a.tex")).unwrap(), "text");
+        rename_path(at("new"), at("chapters")).unwrap();
+        rename_path(at("b.tex"), at("B.tex")).unwrap(); // only the case changes
+        assert!(open_project(at("")).unwrap().files.contains(&"B.tex".to_string()));
+        assert_eq!(fs::read_to_string(at("chapters/a.tex")).unwrap(), "text");
+        fs::remove_dir_all(&dir).unwrap();
+        assert!(curl_error(Some(56), "curl: (56) The requested URL returned error: 404").contains("doesn't know"));
+        assert_eq!(doi_url("10.1/a<b>(c);d"), "https://doi.org/10.1/a%3Cb%3E%28c%29%3Bd");
     }
 
     #[cfg(unix)]

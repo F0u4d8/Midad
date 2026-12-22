@@ -41,4 +41,7 @@ assert.deepEqual(undefinedKeys(passes), [
 
 assert.match(explain("error: No such file or directory (os error 2)\n(biblatex.sty (x.sty))")!, /biber/);
 assert.equal(explain(log), null);
+assert.deepEqual(parseLog("This is pdfTeX\n(./main.tex\n./ch/one.tex:3: Undefined control sequence.\nl.3 a \\oops\n             b\nLatexmk: Errors\n./ch/one.tex:3: Undefined control sequence.\n"), [
+  { severity: "error", file: "./ch/one.tex", line: 3, message: "Undefined control sequence.", token: "\\oops" },
+]);
 console.log("diagnostics ok");
