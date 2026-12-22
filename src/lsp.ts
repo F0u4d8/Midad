@@ -24,6 +24,7 @@ let currentUri = "";
 let hooks: Hooks;
 
 const fileUri = (path: string) => "file://" + path.split("/").map(encodeURIComponent).join("/");
+const languageOf = (path: string) => (path.endsWith(".bib") ? "bibtex" : "latex");
 const uriPath = (uri: string) => decodeURIComponent(new URL(uri).pathname);
 // texlab may percent-encode differently (e.g. ",", "@", Arabic), so compare decoded.
 const sameUri = (a: string, b: string) => decodeURIComponent(a) === decodeURIComponent(b);
@@ -103,7 +104,7 @@ async function connect() {
 export function texlab(path: string, h: Hooks): Extension {
   currentUri = fileUri(path);
   hooks = h;
-  return client!.plugin(currentUri, path.endsWith(".bib") ? "bibtex" : "latex");
+  return client!.plugin(currentUri, languageOf(path));
 }
 
 /**
@@ -155,7 +156,17 @@ export async function rename(view: EditorView): Promise<string | null> {
   if (LSPPlugin.get(view) !== plugin || !view.state.doc.eq(doc)) return stale;
   view.dispatch({ changes: toChanges(doc.toString(), here), userEvent: "rename" });
   const failed: string[] = [];
-  for (const w of writes) await invoke("write_file", w).catch((e) => failed.push(`${w.path}: ${e}`));
+  for (const w of writes) {
+    try {
+      await invoke("write_file", w);
+      // texlab ignores disk changes to files that were open before; reopening hands it the new text.
+      const uri = fileUri(w.path);
+      plugin.client.notification("textDocument/didOpen", { textDocument: { uri, languageId: languageOf(w.path), version: 0, text: w.contents } });
+      plugin.client.notification("textDocument/didClose", { textDocument: { uri } });
+    } catch (e) {
+      failed.push(`${w.path}: ${e}`);
+    }
+  }
   if (failed.length) return `Renamed, except in ${failed.join("; ")}`;
   return writes.length ? `Renamed here and in ${writes.length} other file${writes.length > 1 ? "s" : ""}` : null;
 }

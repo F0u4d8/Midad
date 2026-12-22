@@ -10,13 +10,15 @@ Midad isn't notarized by Apple yet, so the first launch is blocked: open **Syste
 
 ## Develop
 
-Prerequisites: [Rust](https://rustup.rs) and Node 20+.
+Prerequisites: [Rust](https://rustup.rs) and Node 22.18+.
 
 ```sh
 npm install
 npm run fetch-tools    # once: pinned Tectonic + texlab (checksum-verified) into src-tauri/binaries/
 npm run tauri dev      # run the app
 npm test               # frontend checks
+npx playwright-core install webkit   # once, for the UI tests
+npm run build && npm run test:ui     # drives the built UI in WebKit
 cd src-tauri && cargo test
 npm run tauri build    # Midad.app + .dmg in src-tauri/target/release/bundle/
 ```
