@@ -6,13 +6,15 @@ export type Problem = {
   token?: string; // the command TeX stopped at, e.g. "\alsobad"
 };
 
-const LINE = /^(error|warning): (.+?):(\d+): (.+)$/gm;
+// Tectonic: "error: main.tex:3: message". TeX Live (-file-line-error): "./main.tex:3: message".
+const LINE = /^(?:(error|warning): (.+?)|((?!error: |warning: )\S.*?\.(?:tex|bib|bbl|sty|cls))):(\d+): (.+)$/gm;
 
-/** Parse Tectonic's `error: file:line: message` output (deduped: TeX reruns repeat warnings). */
+/** Problems with a file and line in the engine output (deduped: TeX reruns repeat warnings). */
 export function parseLog(log: string): Problem[] {
   const seen = new Set<string>();
   const out: Problem[] = [];
-  for (const [all, severity, file, line, message] of log.matchAll(LINE)) {
+  for (const [all, severity = "error", tectonicFile, texliveFile, line, message] of log.matchAll(LINE)) {
+    const file = tectonicFile ?? texliveFile;
     if (seen.has(all)) continue;
     seen.add(all);
     const p: Problem = { severity: severity as Problem["severity"], file, line: +line, message };

@@ -17,26 +17,44 @@
       body { display: flex; flex-direction: column; font: 13px system-ui, sans-serif; color: var(--fg); }
       #main { flex: 1; min-height: 0; display: flex; }
 
-      #files { width: 200px; flex-shrink: 0; overflow: auto; padding: 6px 4px; box-sizing: border-box;
+      #side { width: 200px; flex-shrink: 0; overflow: auto; padding: 6px 4px; box-sizing: border-box;
                background: var(--side); border-right: 1px solid var(--line); user-select: none; }
-      #files h2 { margin: 4px 8px 6px; font-size: 11px; font-weight: 600; text-transform: uppercase;
+      #side h2 { display: flex; justify-content: space-between; margin: 4px 8px 6px; font-size: 11px; font-weight: 600; text-transform: uppercase;
                   letter-spacing: .04em; color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
       #files details { padding-inline-start: 10px; }
       #files > details { padding-inline-start: 0; }
       #files summary { padding: 3px 8px; color: var(--muted); cursor: default; }
-      #files button { display: block; width: 100%; padding: 3px 8px 3px 20px; border: 0; border-radius: 4px;
+      #side button { display: block; width: 100%; padding: 3px 8px 3px 20px; border: 0; border-radius: 4px;
                       background: none; color: inherit; font: inherit; text-align: start; cursor: default;
                       white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-      #files button:hover { background: var(--hover); }
+      #files > button { padding-inline-start: 8px; }
+      #side button:hover { background: var(--hover); }
+      #side h2 button { width: auto; padding: 0 6px; font-size: 14px; }
+      #outline:not(:empty) { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 4px; }
+      #outline button { padding-inline-start: calc(8px + var(--level) * 12px); }
       #files button.current { background: var(--hover); color: var(--accent); font-weight: 600; }
 
       /* native resize grip (bottom-right corner) instead of a custom splitter */
       #editor { width: 50%; min-width: 240px; max-width: 85%; resize: horizontal; overflow: hidden;
                 border-right: 1px solid var(--line); }
       #editor .cm-editor { height: 100%; }
-      #editor .cm-scroller { font: 14px/1.6 ui-monospace, Menlo, monospace; }
+      #editor .cm-scroller { font: var(--editor-size, 14px)/1.6 ui-monospace, Menlo, monospace; }
       #preview { flex: 1; min-width: 0; position: relative; background: var(--pdf); }
       #pdf { position: absolute; inset: 0; overflow: auto; } /* pdf.js requires an absolute container */
+      #pdf-find { position: absolute; z-index: 20; top: 8px; right: 16px; display: flex; gap: 4px; align-items: center;
+                  padding: 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
+      #pdf-find[hidden] { display: none; }
+      .cm-misspelled { text-decoration: underline wavy #e5484d; text-decoration-skip-ink: none; text-underline-offset: 3px; }
+      dialog { border: 1px solid var(--line); border-radius: 10px; padding: 16px 20px; background: var(--bg); color: var(--fg); min-width: 340px; }
+      dialog::backdrop { background: rgba(0, 0, 0, .25); }
+      dialog h3 { margin: 0 0 12px; font-size: 14px; }
+      dialog label { display: block; margin: 8px 0; }
+      dialog small[hidden] { display: none; }
+      dialog small:not([hidden]) { display: block; margin-inline-start: 20px; color: var(--muted); max-width: 360px; }
+      dialog input[name=text] { display: block; width: 100%; box-sizing: border-box; margin-top: 4px; font: inherit; padding: 4px 6px; }
+      dialog footer { display: flex; flex-direction: row-reverse; gap: 8px; margin-top: 14px; }
+      dialog fieldset { border: 0; border-top: 1px solid var(--line); margin: 10px 0 0; padding: 8px 0 0; }
+      .image img, .image canvas { display: block; max-width: 70vw; max-height: 70vh; margin: auto; background: #fff; }
       .sync-flash { position: absolute; z-index: 10; pointer-events: none; border-radius: 2px;
                     background: rgba(255, 196, 0, .45); animation: sync-fade 1.5s ease-out forwards; }
       @keyframes sync-fade { 60% { opacity: 1; } 100% { opacity: 0; } }
@@ -53,13 +71,45 @@
   </head>
   <body>
     <div id="main">
-      <nav id="files" hidden></nav>
+      <aside id="side" hidden>
+        <nav id="files" aria-label="Files"></nav>
+        <nav id="outline" aria-label="Outline"></nav>
+      </aside>
       <div id="editor"></div>
       <div id="preview">
         <div id="pdf"><div class="pdfViewer"></div></div>
+        <form id="pdf-find" role="search" hidden>
+          <input type="search" aria-label="Find in PDF" placeholder="Find in PDF" dir="auto" />
+          <output></output>
+          <button type="button" value="prev" aria-label="Previous match">↑</button>
+          <button value="next" aria-label="Next match">↓</button>
+          <button type="button" value="close" aria-label="Close">✕</button>
+        </form>
       </div>
     </div>
     <pre id="log" hidden></pre>
     <div id="status" title="Click to show/hide the build log"></div>
+    <dialog id="settings">
+      <form method="dialog">
+        <h3>Settings</h3>
+        <label>Font size <input name="fontSize" type="number" min="8" max="40" /></label>
+        <label><input name="autosave" type="checkbox" /> Save automatically</label>
+        <small>When off, use ⌘S. Unsaved text is still kept if Midad closes unexpectedly.</small>
+        <label><input name="reopen" type="checkbox" /> Reopen the last project at startup</label>
+        <fieldset>
+          Check spelling in
+          <label><input name="spell-en" type="checkbox" /> English</label>
+          <label><input name="spell-fr" type="checkbox" /> French</label>
+          <label><input name="spell-ar" type="checkbox" /> Arabic</label>
+        </fieldset>
+        <fieldset>
+          <label><input name="texlive" type="checkbox" /> Build with TeX Live instead of Tectonic</label>
+          <small id="no-texlive">TeX Live isn't installed on this Mac. MacTeX (tug.org/mactex) includes it.</small>
+          <label><input name="trusted" type="checkbox" /> Let this project run programs while building</label>
+          <small>Needed by minted. Turn it on only for projects you trust: they could run anything on your Mac.</small>
+        </fieldset>
+        <footer><button>Done</button></footer>
+      </form>
+    </dialog>
   </body>
 </html>

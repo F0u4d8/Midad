@@ -19,12 +19,20 @@ import { autocompletion, completionKeymap, closeBrackets, closeBracketsKeymap } 
 import { lintGutter, lintKeymap, nextDiagnostic, openLintPanel, setDiagnostics, type Diagnostic } from "@codemirror/lint";
 import { stex } from "@codemirror/legacy-modes/mode/stex";
 import { oneDark } from "@codemirror/theme-one-dark";
-import { bidiLines } from "./bidi";
+import { bidiLines, flipLine, otherLanguage } from "./bidi";
+import { addEntry, bibFiles, cleanDoi } from "./cite";
 import { explain, isFile, parseLog, undefinedKeys, type Problem } from "./diagnostics";
+import { ask, contextMenu, type Item } from "./dialogs";
+import { outline } from "./outline";
 import type { Spot } from "./pdf";
 import type { LspDiagnostic } from "./lsp";
 import { isInside, magicRoot } from "./paths";
 import { emitPlugin, pluginSnippets, runPluginCommand, startPlugins } from "./plugins";
+import { openSettings, settings, store, stored } from "./settings";
+import { checkSpelling, nextMisspelled, spelling } from "./spell";
+import articleTemplate from "./templates/article.tex?raw";
+import arabicTemplate from "./templates/arabic.tex?raw";
+import mixedTemplate from "./templates/mixed.tex?raw";
 
 // Keys owned by the native menu (src-tauri/src/menu.rs). The editor must not bind them too,
 // or one keypress would run the action twice.
@@ -47,7 +55,9 @@ const setup = [
 const AUTOSAVE_MS = 1000;
 const statusEl = document.querySelector<HTMLElement>("#status")!;
 const logEl = document.querySelector<HTMLElement>("#log")!;
+const sideEl = document.querySelector<HTMLElement>("#side")!;
 const filesEl = document.querySelector<HTMLElement>("#files")!;
+const outlineEl = document.querySelector<HTMLElement>("#outline")!;
 
 // Follow macOS light/dark. Each new EditorState picks up the current theme.
 const darkMode = matchMedia("(prefers-color-scheme: dark)");
@@ -79,12 +89,14 @@ const extensions = [
   EditorView.lineWrapping,
   bidiLines, // Arabic lines flow RTL, LaTeX lines LTR
   pluginSnippets,
+  spelling,
   EditorView.updateListener.of((u) => {
+    if (u.docChanged || u.selectionSet) soon();
     if (!u.docChanged) return;
     dirty = true;
     render();
     clearTimeout(timer);
-    timer = setTimeout(save, AUTOSAVE_MS);
+    if (settings.autosave) timer = setTimeout(save, AUTOSAVE_MS);
   }),
 ];
 
@@ -95,11 +107,51 @@ const view = new EditorView({
 darkMode.addEventListener("change", () => view.dispatch({ effects: theme.reconfigure(darkMode.matches ? oneDark : []) }));
 
 const baseName = (p: string) => p.split("/").pop()!;
+const dirName = (p: string) => p.slice(0, p.lastIndexOf("/"));
+const currentLine = () => view.state.doc.lineAt(view.state.selection.main.head).number;
+
+let idleTimer: number | undefined;
+/** Work that can wait until typing pauses. */
+function soon() {
+  clearTimeout(idleTimer);
+  idleTimer = setTimeout(() => {
+    void syncDraft();
+    rememberSession();
+    checkSpelling(view, !path || path.endsWith(".tex")).catch((e) => console.warn("spelling:", e));
+    refreshOutline().catch((e) => console.warn("outline:", e));
+  }, 400);
+}
+
+let booting = true; // the last session is being restored: don't overwrite what it is restored from
+let drafted = false; // a draft file exists
+let drafting: Promise<unknown> = Promise.resolve();
+/** Keep a copy of text that no save covers (untitled, autosave off, failed save) in case Midad dies. */
+function syncDraft() {
+  if (booting) return drafting;
+  const text = view.state.doc.toString();
+  const keep = dirty && (path ? !settings.autosave || !!error : !!text);
+  if (!keep && !drafted) return drafting;
+  drafted = keep;
+  const draft = keep ? JSON.stringify({ path, text, stamp }) : null;
+  return (drafting = drafting.then(() => invoke("write_draft", { draft })).catch((e) => console.warn("draft:", e)));
+}
+
+function rememberSession() {
+  if (!booting) store("session", { project: project?.dir ?? null, path, line: currentLine() });
+}
+
+let recent = stored<string[]>("recent", []);
+function setRecent(paths: string[]) {
+  recent = paths.slice(0, 10);
+  store("recent", recent);
+  invoke("set_recent", { paths: recent }).catch((e) => console.warn("recent:", e));
+}
+const addRecent = (p: string) => recent[0] !== p && setRecent([p, ...recent.filter((r) => r !== p)]);
 
 function render() {
   const name = path ? baseName(path) : "Untitled";
   document.title = `${dirty ? "● " : ""}${name} — Midad`;
-  const builds = root && root !== path ? `builds ${baseName(root)}` : "";
+  const builds = path && root && root !== path ? `builds ${baseName(root)}` : "";
   statusEl.textContent = error ||
     [path ?? "Untitled — ⌘S to choose where to save", builds, buildMsg, ...pluginStatus.values(), notice].filter(Boolean).join("  ·  ");
   statusEl.classList.toggle("error", !!error);
@@ -127,12 +179,12 @@ async function write(): Promise<"ok" | "failed" | "conflict"> {
     error = `Save failed: ${e}`;
     return "failed";
   } finally {
+    soon(); // updates the draft
     render();
   }
 }
 
 /** Resolves to true once the text is safely on disk (or nothing needed saving). */
-// ponytail: untitled buffers only save on ⌘S; add a recovery file if people lose drafts to crashes.
 async function save(ask = false): Promise<boolean> {
   clearTimeout(timer);
   if (!path) return ask ? saveAs() : !dirty;
@@ -163,6 +215,7 @@ function resolveConflict() {
     }
     keepEditing = true;
     error = `Not saved: ${baseName(p)} was changed by another program`;
+    soon();
     render();
     return false;
   })().finally(() => (conflict = null)));
@@ -171,6 +224,12 @@ function resolveConflict() {
 /** Call before replacing or closing the document. False: keep it, its text isn't safe yet. */
 async function leave(): Promise<boolean> {
   keepEditing = false;
+  if (path && dirty && !settings.autosave) {
+    const choice = await message(`Save your changes to “${baseName(path)}”?`,
+      { title: "Unsaved changes", kind: "warning", buttons: { yes: "Save", no: "Don't Save", cancel: "Cancel" } });
+    if (choice === "Don't Save") return !(dirty = false);
+    if (choice !== "Save") return false;
+  }
   if (await save()) return true;
   if (keepEditing) return false;
   const choice = await message(
@@ -193,13 +252,15 @@ function show(p: string | null, state: EditorState) {
   error = "";
   buildProblems = [];
   lspDiags = [];
+  soon();
 }
 
-/** File → New: an empty untitled document (⌘S asks where to save it). */
-async function newFile() {
+/** File → New: an untitled document (⌘S asks where to save it). */
+async function newFile(text = "") {
   if (!(await leave())) return;
   opening++; // a file still loading must not replace this one
-  show(null, EditorState.create({ extensions: [extensions, editorTheme()] }));
+  show(null, EditorState.create({ doc: text, extensions: [extensions, editorTheme()] }));
+  dirty = !!text;
   crlf = false;
   stamp = null;
   render();
@@ -267,15 +328,19 @@ async function openFolder() {
   if (dir) await openProject(dir);
 }
 
-async function openProject(dir: string) {
+/** `file` (from the last session) is opened instead of the main document if it still exists. */
+async function openProject(dir: string, file?: string | null, line?: number) {
   if (!(await leave())) return;
   try {
     const p = await invoke<Listing>("open_project", { dir });
     project = { dir, files: p.files };
-    filesEl.hidden = false;
+    sideEl.hidden = false;
     renderTree();
+    addRecent(dir);
     root = p.root && `${dir}/${p.root}`; // never keep building the previous project
-    if (root) await openPath(root);
+    const known = file && isInside(file, dir) && p.files.includes(file.slice(dir.length + 1));
+    if (known) await openPath(file, line);
+    else if (root) await openPath(root);
     else await newFile();
   } catch (e) {
     error = `Open folder failed: ${e}`;
@@ -305,7 +370,7 @@ function renderTree() {
     for (const d of parts.slice(0, -1)) node = (node[d + "/"] ??= {}) as Node;
     node[parts[parts.length - 1]] = f;
   }
-  const add = (node: Node, parent: HTMLElement) => {
+  const add = (node: Node, parent: HTMLElement, folder = "") => {
     for (const [name, v] of Object.entries(node)) {
       if (typeof v === "string") {
         const b = document.createElement("button");
@@ -318,22 +383,291 @@ function renderTree() {
         const s = document.createElement("summary");
         d.open = true;
         s.textContent = name.slice(0, -1);
+        s.dataset.path = folder + name.slice(0, -1);
         d.append(s);
-        add(v, d);
+        add(v, d, folder + name);
         parent.append(d);
       }
     }
   };
   const title = document.createElement("h2");
   title.textContent = baseName(project.dir);
+  const plus = document.createElement("button");
+  plus.textContent = "+";
+  plus.title = "New file…";
+  plus.ariaLabel = "New file";
+  plus.onclick = () => createFile("");
+  title.append(plus);
   filesEl.replaceChildren(title);
   add(tree, filesEl);
 }
 
 filesEl.addEventListener("click", (e) => {
   const rel = (e.target as HTMLElement).closest("button")?.dataset.path;
-  if (rel && project) openPath(`${project.dir}/${rel}`);
+  if (!rel || !project) return;
+  if (/\.(png|jpe?g|gif|svg|eps|pdf)$/i.test(rel)) previewImage(`${project.dir}/${rel}`).catch((e) => flash(`Can't show ${rel}: ${e}`));
+  else openPath(`${project.dir}/${rel}`);
 });
+
+filesEl.addEventListener("contextmenu", (e) => {
+  if (!project) return;
+  e.preventDefault();
+  const target = e.target as HTMLElement;
+  const rel = target.closest<HTMLElement>("[data-path]")?.dataset.path;
+  const folder = target.closest("summary") ? `${rel}/` : rel?.includes("/") ? `${dirName(rel)}/` : "";
+  const items: Item[] = [{ text: "New File…", action: () => createFile(folder) }];
+  if (rel) {
+    items.push(
+      { text: "Rename…", action: () => renameItem(rel) },
+      { text: "Move to Trash", action: () => trashItem(rel) },
+      { text: "Show in Finder", action: () => invoke("show_pdf", { path: `${project!.dir}/${rel}`, reveal: true }) },
+    );
+  }
+  void contextMenu(items);
+});
+
+/** Figures open in a dialog; Escape or a click closes it. */
+async function previewImage(p: string) {
+  if (/\.eps$/i.test(p)) return flash("EPS images can't be previewed. Convert them to PDF or PNG");
+  const data = await invoke<ArrayBuffer>("read_bytes", { path: p });
+  const dialog = document.createElement("dialog");
+  dialog.className = "image";
+  const title = document.createElement("h3");
+  title.textContent = baseName(p);
+  let url = "";
+  if (/\.pdf$/i.test(p)) {
+    const canvas = document.createElement("canvas");
+    await (await import("./pdf")).drawPage(data, canvas);
+    dialog.append(title, canvas);
+  } else {
+    url = URL.createObjectURL(new Blob([data], { type: /\.svg$/i.test(p) ? "image/svg+xml" : "" }));
+    const img = document.createElement("img");
+    img.alt = baseName(p);
+    img.src = url;
+    await img.decode();
+    dialog.append(title, img);
+  }
+  dialog.onclick = () => dialog.close();
+  dialog.onclose = () => (dialog.remove(), URL.revokeObjectURL(url));
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
+/** A name typed by the user, as a path inside the project; null (with a message) if it can't be used. */
+function checkName(name: string): string | null {
+  const ok = !name.split("/").some((part) => !part || part.startsWith(".")) && !/[\\:]/.test(name);
+  if (!ok) flash("That name can't be used. Names can't start with a dot or contain \\ or :");
+  return ok ? name : null;
+}
+
+async function createFile(folder: string) {
+  if (!project) return;
+  const { dir } = project;
+  const typed = await ask("New File", "Name (use / to put it in a folder)", `${folder}untitled.tex`, "Create");
+  const name = typed && checkName(typed);
+  if (!name) return;
+  const target = `${dir}/${/\.\w+$/.test(name) ? name : `${name}.tex`}`;
+  try {
+    await invoke("create_file", { path: target });
+    await refreshTree();
+    await openPath(target);
+  } catch (e) {
+    flash(`Can't create ${name}: ${e}`);
+  }
+}
+
+/** Drop everything remembered about a file or folder that moved or went away. */
+async function forget(from: string, files: string[]) {
+  const gone = (p: string) => p === from || isInside(p, from);
+  for (const p of states.keys()) if (gone(p)) states.delete(p);
+  const { changedOnDisk } = await import("./lsp");
+  for (const p of files) if (gone(p) && p !== path && /\.(tex|bib)$/.test(p)) changedOnDisk(p, "");
+}
+
+async function renameItem(rel: string) {
+  if (!project) return;
+  const { dir } = project;
+  const files = project.files.map((f) => `${dir}/${f}`);
+  const typed = await ask("Rename", "New name", baseName(rel), "Rename");
+  if (!typed || typed === baseName(rel) || !checkName(typed)) return;
+  if (typed.includes("/")) return flash("A name can't contain /");
+  const ext = files.includes(`${dir}/${rel}`) && !/\.\w+$/.test(typed) ? rel.match(/\.\w+$/)?.[0] ?? "" : "";
+  const from = `${dir}/${rel}`;
+  const to = `${dirName(from)}/${typed}${ext}`;
+  const moved = (p: string) => (p === from ? to : isInside(p, from) ? to + p.slice(from.length) : p);
+  const open = path && moved(path) !== path ? path : null;
+  if (open && !(await save())) return; // its text must be on disk before the file moves
+  await writing;
+  try {
+    await invoke("rename_path", { from, to });
+  } catch (e) {
+    return flash(`Can't rename ${rel}: ${e}`);
+  }
+  if (root) root = moved(root);
+  if (open) {
+    const line = currentLine();
+    path = moved(open); // text typed since then goes to the new name
+    await openPath(path, line);
+  }
+  await forget(from, files);
+  await refreshTree();
+  flash(/\.(tex|bib)$/.test(rel) || !ext ? "Renamed. Check the \\input, \\includegraphics and \\bibliography commands that used the old name" : "Renamed");
+}
+
+async function trashItem(rel: string) {
+  if (!project) return;
+  const { dir } = project;
+  const files = project.files.map((f) => `${dir}/${f}`);
+  const from = `${dir}/${rel}`;
+  const choice = await message(`Move “${rel}” to the Trash?`, { title: "Move to Trash", kind: "warning", buttons: { ok: "Move to Trash", cancel: "Cancel" } });
+  if (choice !== "Move to Trash") return;
+  const gone = (p: string | null) => p === from || (!!p && isInside(p, from));
+  if (gone(path)) clearTimeout(timer); // an autosave would bring the file back
+  await writing;
+  try {
+    if (gone(path) && dirty && !(await save())) return; // the Trash gets the latest text
+    await invoke("trash", { path: from });
+  } catch (e) {
+    return flash(`Can't delete ${rel}: ${e}`);
+  }
+  if (gone(root)) root = null;
+  if (gone(path)) {
+    dirty = false;
+    path = null;
+    if (root) await openPath(root);
+    else await newFile();
+  }
+  await forget(from, files);
+  await refreshTree();
+}
+
+let outlined = ""; // what the sidebar shows
+let outlining = 0;
+/** Sections of the main document, below the files. */
+async function refreshOutline() {
+  if (sideEl.hidden) return;
+  const mine = ++outlining;
+  const main = path && root?.endsWith(".tex") ? root : path; // an untitled document has only itself
+  const read = async (p: string) =>
+    p === path ? view.state.doc.toString() : (await invoke<{ text: string | null } | null>("read_file", { path: p }).catch(() => null))?.text ?? null;
+  const items = main?.endsWith(".tex") ? await outline(main, read) : await outline("", async (p) => (p ? null : view.state.doc.toString()));
+  const now = JSON.stringify(items);
+  if (mine !== outlining || now === outlined) return;
+  outlined = now;
+  const title = document.createElement("h2");
+  title.textContent = "Outline";
+  outlineEl.replaceChildren(...(items.length ? [title] : []), ...items.map((h) => {
+    const b = document.createElement("button");
+    b.textContent = b.title = h.title;
+    b.dir = "auto";
+    b.style.setProperty("--level", String(h.level));
+    b.onclick = () => (!h.file || h.file === path ? goToLine(h.line) : openPath(h.file, h.line, false));
+    return b;
+  }));
+}
+
+/** Edit → Add Citation from DOI: put the entry in the .bib file and \cite it here. */
+async function addCitation() {
+  if (!path || !root) return flash("Save the document first, so Midad knows where the .bib file belongs");
+  const typed = await ask("Add Citation", "DOI or doi.org link", "", "Add");
+  if (!typed) return;
+  const doi = cleanDoi(typed);
+  if (!doi) return flash("That isn't a DOI. A DOI looks like 10.1145/3442188.3445922");
+  flash("Looking up the DOI…");
+  const here = path;
+  try {
+    const entry = await invoke<string>("fetch_bibtex", { doi });
+    const doc = view.state.doc.toString();
+    if (path === here && here.endsWith(".bib")) {
+      const { text, key, added } = addEntry(doc, entry, doi);
+      const from = doc.trimEnd().length;
+      if (added) view.dispatch({ changes: { from, to: doc.length, insert: text.slice(from) }, scrollIntoView: true });
+      return flash(added ? `Added ${key}` : `${key} is already in this file`);
+    }
+    type Source = { text: string | null; stamp: string };
+    const readFile = (p: string) => invoke<Source>("read_file", { path: p }).catch(() => null);
+    const named = bibFiles(root, root === path ? doc : (await readFile(root))?.text ?? "");
+    const inProject = project?.files.filter((f) => f.endsWith(".bib")).map((f) => `${project!.dir}/${f}`) ?? [];
+    const choices = [...named, ...(named.length || inProject.length !== 1 ? [] : inProject)];
+    let bib = choices[0] ?? `${dirName(root)}/refs.bib`;
+    let old: Source | null = null;
+    for (const c of choices) if ((old = await readFile(c))) { bib = c; break; }
+    old ??= await readFile(bib);
+    if (old?.text === null) throw new Error(`${baseName(bib)} isn't UTF-8. Open and edit it once, so Midad converts it`);
+    const { text, key, added } = addEntry(old?.text ?? "", entry, doi);
+    if (added) {
+      await invoke("write_file", { path: bib, contents: text, expected: old?.stamp ?? null });
+      (await import("./lsp")).changedOnDisk(bib, text);
+      await refreshTree();
+    }
+    if (path !== here) return flash(`Added ${key} to ${baseName(bib)}`);
+    const { from, to } = view.state.selection.main;
+    const line = view.state.doc.lineAt(from);
+    const before = view.state.sliceDoc(line.from, from);
+    const inCite = /\\[A-Za-z]*cite[A-Za-z]*\*?(?:\[[^\]]*\])*\{[^{}]*$/.test(before); // add to the \cite the cursor is in
+    const insert = !inCite ? `\\cite{${key}}` : (/[{,]\s*$/.test(before) ? "" : ",") + key + (/^\s*[},]/.test(view.state.sliceDoc(to, line.to)) ? "" : ",");
+    view.dispatch({ changes: { from, to, insert }, selection: { anchor: from + insert.length }, userEvent: "input" });
+    view.focus();
+    flash(`${added ? "Added" : "Already had"} ${key} in ${baseName(bib)}` +
+      (named.length ? "" : `. To print the references, put \\bibliographystyle{plain}\\bibliography{${baseName(bib).replace(/\.bib$/, "")}} before \\end{document}`));
+  } catch (e) {
+    flash(`Couldn't add the citation: ${e instanceof Error ? e.message : e}`);
+  }
+}
+
+/** File → Export for Submission: a zip with only the files the paper uses. */
+async function exportZip() {
+  if (!root?.endsWith(".tex")) return flash("Open the paper you want to export first");
+  if (!(await save(true))) return;
+  const main = root;
+  flash("Checking the paper…");
+  try {
+    type Export = { ok: boolean; log: string; files: string[]; outside: string[] };
+    const r = await invoke<Export>("prepare_export", { path: main, project: project?.dir ?? null, ...engine() });
+    const list = [
+      ...(r.ok ? [] : ["The paper doesn't build"]),
+      ...parseLog(r.log).filter((p) => p.severity === "error").map((p) => `${baseName(p.file)}:${p.line}: ${p.message} ${p.token ?? ""}`.trim()),
+      ...new Set(undefinedKeys(r.log).map((u) => `Undefined: \\${u.kind}{${u.key}}`)),
+      ...r.outside.map((f) => `Not included, because it is outside the project folder: ${f}`),
+    ];
+    if (list.length) {
+      const more = list.length > 12 ? `\n…and ${list.length - 12} more` : "";
+      const choice = await message(`${list.slice(0, 12).join("\n")}${more}`,
+        { title: "Problems in this paper", kind: "warning", buttons: { ok: "Export Anyway", cancel: "Cancel" } });
+      if (choice !== "Export Anyway") return flash("Export cancelled");
+    }
+    const name = project ? baseName(project.dir) : baseName(main).replace(/\.tex$/, "");
+    const target = await saveDialog({ defaultPath: `${dirName(project?.dir ?? main)}/${name}-submission.zip`, filters: [{ name: "Zip", extensions: ["zip"] }] });
+    if (!target) return flash("Export cancelled");
+    await invoke("finish_export", { target });
+    flash(`Exported ${r.files.length} file${r.files.length === 1 ? "" : "s"} to ${baseName(target)}`);
+    await invoke("show_pdf", { path: target, reveal: true });
+  } catch (e) {
+    flash(`Export failed: ${e}`);
+  }
+}
+
+// What "let this project run programs" is remembered for.
+const trustKey = () => project?.dir ?? (root && dirName(root));
+const engine = () => ({ texlive: settings.texlive, trusted: settings.texlive && settings.trusted.includes(trustKey() ?? "") });
+
+const applyFontSize = () => {
+  document.documentElement.style.setProperty("--editor-size", `${settings.fontSize}px`);
+  view.requestMeasure();
+};
+
+async function showSettings() {
+  const hasTexlive = await invoke<boolean>("has_texlive");
+  let built = JSON.stringify(engine());
+  openSettings(trustKey(), hasTexlive, () => {
+    applyFontSize();
+    if (settings.autosave && path && dirty) void save();
+    soon();
+    if (built === JSON.stringify(engine())) return;
+    built = JSON.stringify(engine());
+    void build();
+  });
+}
 
 /** Text of a file that isn't UTF-8, converted by the encoding the user picks; null if cancelled. */
 async function readLegacy(p: string): Promise<string | null> {
@@ -380,6 +714,7 @@ async function openPath(p: string, line?: number, buildAfter = true) {
     if (magic) root = magic;
     else if (/^[^%\n]*\\documentclass/m.test(text)) root = p;
     else if (!related && p.endsWith(".tex")) root = p;
+    if (!project || !isInside(p, project.dir)) addRecent(p);
     if (line) goToLine(line);
     view.focus();
     if (buildAfter) build();
@@ -436,7 +771,7 @@ async function build() {
   buildMsg = "Building…";
   render();
   try {
-    const b = await invoke<Build>("build", { path: built });
+    const b = await invoke<Build>("build", { path: built, ...engine() });
     if (root !== built) return; // user switched documents mid-build
     logEl.textContent = b.log;
     const problems = parseLog(b.log);
@@ -528,7 +863,13 @@ const zoom = async (step: number | "fit") => pdfPath && (await import("./pdf")).
 
 /** Native menu items (src-tauri/src/menu.rs) by id. */
 const menuActions: Record<string, () => unknown> = {
-  new: newFile,
+  new: () => newFile(),
+  "template-article": () => newFile(articleTemplate),
+  "template-arabic": () => newFile(arabicTemplate),
+  "template-mixed": () => newFile(mixedTemplate),
+  "clear-recent": () => setRecent([]),
+  settings: showSettings,
+  export: exportZip,
   open: openFile,
   "open-folder": openFolder,
   save: () => save(true),
@@ -542,7 +883,11 @@ const menuActions: Record<string, () => unknown> = {
   "find-prev": () => findPrevious(view),
   "goto-line": () => gotoLine(view),
   comment: () => toggleComment(view),
-  build,
+  build: () => (path && dirty ? save(true) : build()), // every save builds
+  "add-doi": addCitation,
+  spelling: () => nextMisspelled(view) || flash("No misspelled words"),
+  "other-language": () => (otherLanguage(view), view.focus()),
+  "flip-line": () => flipLine(view),
   "sync-pdf": syncToPdf,
   log: () => (logEl.hidden = !logEl.hidden),
   problems: () => openLintPanel(view),
@@ -551,13 +896,20 @@ const menuActions: Record<string, () => unknown> = {
   references: lspCommand("findReferences"),
   rename: lspEdit("rename"),
   format: lspEdit("format"),
-  sidebar: () => project && (filesEl.hidden = !filesEl.hidden),
+  sidebar: () => ((sideEl.hidden = !sideEl.hidden), soon()),
+  "find-pdf": async () => (pdfPath ? (await import("./pdf")).openFind() : flash("No PDF yet: build the document first (⌘B)")),
   preview: () => document.body.classList.toggle("no-preview"),
   "zoom-in": () => zoom(1.1),
   "zoom-out": () => zoom(1 / 1.1),
   "zoom-fit": () => zoom("fit"),
 };
-listen<string>("menu", (e) => menuActions[e.payload]?.());
+listen<string>("menu", (e) => {
+  if (!document.querySelector("dialog[open]")) menuActions[e.payload]?.(); // a dialog comes first
+});
+listen<string>("recent", async ({ payload: p }) => {
+  await openAny(p);
+  if (/^Open/.test(error)) setRecent(recent.filter((r) => r !== p)); // it's gone
+});
 
 startPlugins({
   status: (id, text) => (text ? pluginStatus.set(id, text) : pluginStatus.delete(id), render()),
@@ -599,7 +951,10 @@ statusEl.addEventListener("click", () => (logEl.hidden = !logEl.hidden));
 
 // Closing or quitting (⌘Q comes here too): save, or ask about text that can't be saved.
 getCurrentWindow().onCloseRequested(async (e) => {
-  if (!(await leave())) e.preventDefault();
+  if (!(await leave())) return e.preventDefault();
+  dirty = false;
+  rememberSession();
+  await syncDraft(); // nothing left to recover
 });
 getCurrentWindow().onDragDropEvent(({ payload }) => payload.type === "drop" && payload.paths[0] && openAny(payload.paths[0]));
 // Opened from Finder or the command line, before or while Midad runs.
@@ -607,8 +962,49 @@ const takeOpened = async () => {
   const p = await invoke<string | null>("take_opened");
   if (p) await openAny(p);
 };
-listen("opened", takeOpened).then(takeOpened);
+const booted: Promise<void> = listen("opened", () => booted.then(takeOpened)).then(boot);
 getCurrentWindow().onFocusChanged(({ payload: focused }) => focused && syncWithDisk());
 
+/** Startup: the file Midad was opened with, or the last project; plus text that was never saved. */
+async function boot() {
+  type Session = { project: string | null; path: string | null; line: number };
+  type Draft = { path: string | null; text: string; stamp: string | null };
+  try {
+    const handed = await invoke<string | null>("take_opened");
+    const draft = await invoke<string | null>("read_draft");
+    const last = stored<Session | null>("session", null);
+    if (!handed && settings.reopen && last) {
+      if (last.project) await openProject(last.project, last.path, last.line);
+      else if (last.path) await openPath(last.path, last.line);
+      if (error) flash(`${baseName(last.project ?? last.path!)} can't be reopened`);
+      error = "";
+    }
+    if (draft) await restore(JSON.parse(draft) as Draft);
+    booting = false;
+    if (handed) await openAny(handed);
+  } catch (e) {
+    flash(`Couldn't restore the last session: ${e}`);
+  }
+  booting = false;
+  soon();
+  render();
+
+  async function restore(d: Draft) {
+    drafted = true;
+    if (d.path) await openPath(d.path);
+    if (d.path && path === d.path) {
+      if (view.state.doc.toString() === d.text) return;
+      stamp = d.stamp; // if the file changed since, saving asks which version to keep
+      view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: d.text } });
+    } else {
+      error = "";
+      await newFile(d.text);
+    }
+    flash("Recovered text that wasn't saved");
+  }
+}
+
+setRecent(recent); // fills the menu
+applyFontSize();
 render();
 view.focus();
