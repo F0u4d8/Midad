@@ -1,0 +1,18 @@
+% Bookman for XeTeX (Tectonic). Classic packages and classes such as IEEEtran ask for the family
+% `pbk', which has no Unicode version, so LaTeX would fall back to Computer Modern.
+% TeX Gyre Bonum has the same metrics.
+\ProvidesFile{tupbk.fd}[2026/12/22 Midad: Bookman as TeX Gyre Bonum]
+\DeclareFontFamily{TU}{pbk}{}
+\DeclareFontShape{TU}{pbk}{m}{n}{<-> \UnicodeFontFile{texgyrebonum-regular}{\UnicodeFontTeXLigatures }}{}
+\DeclareFontShape{TU}{pbk}{m}{it}{<-> \UnicodeFontFile{texgyrebonum-italic}{\UnicodeFontTeXLigatures }}{}
+\DeclareFontShape{TU}{pbk}{m}{sc}{<-> \UnicodeFontFile{texgyrebonum-regular}{\UnicodeFontTeXLigatures +smcp;}}{}
+\DeclareFontShape{TU}{pbk}{m}{sl}{<->ssub * pbk/m/it}{}
+\DeclareFontShape{TU}{pbk}{b}{n}{<-> \UnicodeFontFile{texgyrebonum-bold}{\UnicodeFontTeXLigatures }}{}
+\DeclareFontShape{TU}{pbk}{b}{it}{<-> \UnicodeFontFile{texgyrebonum-bolditalic}{\UnicodeFontTeXLigatures }}{}
+\DeclareFontShape{TU}{pbk}{b}{sc}{<-> \UnicodeFontFile{texgyrebonum-bold}{\UnicodeFontTeXLigatures +smcp;}}{}
+\DeclareFontShape{TU}{pbk}{b}{sl}{<->ssub * pbk/b/it}{}
+\DeclareFontShape{TU}{pbk}{bx}{n}{<->ssub * pbk/b/n}{}
+\DeclareFontShape{TU}{pbk}{bx}{it}{<->ssub * pbk/b/it}{}
+\DeclareFontShape{TU}{pbk}{bx}{sc}{<->ssub * pbk/b/sc}{}
+\DeclareFontShape{TU}{pbk}{bx}{sl}{<->ssub * pbk/b/it}{}
+\endinput

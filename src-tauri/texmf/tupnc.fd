@@ -1,0 +1,18 @@
+% New Century Schoolbook for XeTeX (Tectonic). Classic packages and classes such as IEEEtran ask for the family
+% `pnc', which has no Unicode version, so LaTeX would fall back to Computer Modern.
+% TeX Gyre Schola has the same metrics.
+\ProvidesFile{tupnc.fd}[2026/12/22 Midad: New Century Schoolbook as TeX Gyre Schola]
+\DeclareFontFamily{TU}{pnc}{}
+\DeclareFontShape{TU}{pnc}{m}{n}{<-> \UnicodeFontFile{texgyreschola-regular}{\UnicodeFontTeXLigatures }}{}
+\DeclareFontShape{TU}{pnc}{m}{it}{<-> \UnicodeFontFile{texgyreschola-italic}{\UnicodeFontTeXLigatures }}{}
+\DeclareFontShape{TU}{pnc}{m}{sc}{<-> \UnicodeFontFile{texgyreschola-regular}{\UnicodeFontTeXLigatures +smcp;}}{}
+\DeclareFontShape{TU}{pnc}{m}{sl}{<->ssub * pnc/m/it}{}
+\DeclareFontShape{TU}{pnc}{b}{n}{<-> \UnicodeFontFile{texgyreschola-bold}{\UnicodeFontTeXLigatures }}{}
+\DeclareFontShape{TU}{pnc}{b}{it}{<-> \UnicodeFontFile{texgyreschola-bolditalic}{\UnicodeFontTeXLigatures }}{}
+\DeclareFontShape{TU}{pnc}{b}{sc}{<-> \UnicodeFontFile{texgyreschola-bold}{\UnicodeFontTeXLigatures +smcp;}}{}
+\DeclareFontShape{TU}{pnc}{b}{sl}{<->ssub * pnc/b/it}{}
+\DeclareFontShape{TU}{pnc}{bx}{n}{<->ssub * pnc/b/n}{}
+\DeclareFontShape{TU}{pnc}{bx}{it}{<->ssub * pnc/b/it}{}
+\DeclareFontShape{TU}{pnc}{bx}{sc}{<->ssub * pnc/b/sc}{}
+\DeclareFontShape{TU}{pnc}{bx}{sl}{<->ssub * pnc/b/it}{}
+\endinput

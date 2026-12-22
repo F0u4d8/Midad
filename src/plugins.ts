@@ -4,17 +4,25 @@ import { EditorState } from "@codemirror/state";
 import { snippetCompletion, type Completion, type CompletionContext } from "@codemirror/autocomplete";
 
 type Snippet = { trigger: string; body: string; detail?: string };
-let snippets: { trigger: string; completion: Completion }[] = [];
+let snippets: { trigger: string; block: boolean; completion: Completion }[] = [];
+
+function snippetSource(ctx: CompletionContext) {
+  const word = ctx.matchBefore(/[A-Za-z]+/);
+  if (!word || (word.text.length < 2 && !ctx.explicit)) return null;
+  const before = ctx.state.sliceDoc(ctx.state.doc.lineAt(word.from).from, word.from);
+  // \item is a command and \begin{tab an argument: texlab completes those.
+  if (/\\$|\\[A-Za-z]+\*?\{$/.test(before)) return null;
+  // Whole blocks only pop up at the start of a line, so Enter after "... the item" stays a line break.
+  const inProse = !ctx.explicit && /\S/.test(before);
+  const options = snippets.filter((s) => s.trigger.startsWith(word.text) && !(inProse && s.block)).map((s) => s.completion);
+  return options.length ? { from: word.from, options, filter: false } : null;
+}
 
 /** Snippets registered by Lua plugins, offered once 2+ letters prefix a trigger. */
-export const pluginSnippets = EditorState.languageData.of(() => [{
-  autocomplete: (ctx: CompletionContext) => {
-    const word = ctx.matchBefore(/[A-Za-z]+/);
-    if (!word || (word.text.length < 2 && !ctx.explicit)) return null;
-    const options = snippets.filter((s) => s.trigger.startsWith(word.text)).map((s) => s.completion);
-    return options.length ? { from: word.from, options, filter: false } : null;
-  },
-}]);
+// The array must be created once: CodeMirror tells sources apart by identity and
+// restarts the completion forever if it gets a new function on every lookup.
+const snippetData = [{ autocomplete: snippetSource }];
+export const pluginSnippets = EditorState.languageData.of(() => snippetData);
 
 /** Hook plugin events up to the UI; returns plugin load errors. */
 export async function startPlugins(ui: {
@@ -28,6 +36,7 @@ export async function startPlugins(ui: {
   const info = await invoke<{ snippets: Snippet[]; errors: string[] }>("plugin_info");
   snippets = info.snippets.map((s) => ({
     trigger: s.trigger,
+    block: s.body.includes("\n"),
     completion: snippetCompletion(s.body, { label: s.trigger, detail: s.detail ?? "snippet", type: "text" }),
   }));
   return info.errors;

@@ -1,0 +1,18 @@
+% Palatino for XeTeX (Tectonic). Classic packages and classes such as IEEEtran ask for the family
+% `ppl', which has no Unicode version, so LaTeX would fall back to Computer Modern.
+% TeX Gyre Pagella has the same metrics.
+\ProvidesFile{tuppl.fd}[2026/12/22 Midad: Palatino as TeX Gyre Pagella]
+\DeclareFontFamily{TU}{ppl}{}
+\DeclareFontShape{TU}{ppl}{m}{n}{<-> \UnicodeFontFile{texgyrepagella-regular}{\UnicodeFontTeXLigatures }}{}
+\DeclareFontShape{TU}{ppl}{m}{it}{<-> \UnicodeFontFile{texgyrepagella-italic}{\UnicodeFontTeXLigatures }}{}
+\DeclareFontShape{TU}{ppl}{m}{sc}{<-> \UnicodeFontFile{texgyrepagella-regular}{\UnicodeFontTeXLigatures +smcp;}}{}
+\DeclareFontShape{TU}{ppl}{m}{sl}{<->ssub * ppl/m/it}{}
+\DeclareFontShape{TU}{ppl}{b}{n}{<-> \UnicodeFontFile{texgyrepagella-bold}{\UnicodeFontTeXLigatures }}{}
+\DeclareFontShape{TU}{ppl}{b}{it}{<-> \UnicodeFontFile{texgyrepagella-bolditalic}{\UnicodeFontTeXLigatures }}{}
+\DeclareFontShape{TU}{ppl}{b}{sc}{<-> \UnicodeFontFile{texgyrepagella-bold}{\UnicodeFontTeXLigatures +smcp;}}{}
+\DeclareFontShape{TU}{ppl}{b}{sl}{<->ssub * ppl/b/it}{}
+\DeclareFontShape{TU}{ppl}{bx}{n}{<->ssub * ppl/b/n}{}
+\DeclareFontShape{TU}{ppl}{bx}{it}{<->ssub * ppl/b/it}{}
+\DeclareFontShape{TU}{ppl}{bx}{sc}{<->ssub * ppl/b/sc}{}
+\DeclareFontShape{TU}{ppl}{bx}{sl}{<->ssub * ppl/b/it}{}
+\endinput

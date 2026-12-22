@@ -1,0 +1,24 @@
+% Helvetica for XeTeX (Tectonic). Classic packages and classes such as IEEEtran ask for the family
+% `phv', which has no Unicode version, so LaTeX would fall back to Computer Modern.
+% TeX Gyre Heros has the same metrics.
+\ProvidesFile{tuphv.fd}[2026/12/22 Midad: Helvetica as TeX Gyre Heros]
+% helvet's [scaled=...] option
+\expandafter\ifx\csname Hv@scale\endcsname\relax
+  \let\Hv@@scale\@empty
+\else
+  \edef\Hv@@scale{s*[\csname Hv@scale\endcsname]}%
+\fi
+\DeclareFontFamily{TU}{phv}{}
+\DeclareFontShape{TU}{phv}{m}{n}{<->\Hv@@scale \UnicodeFontFile{texgyreheros-regular}{\UnicodeFontTeXLigatures }}{}
+\DeclareFontShape{TU}{phv}{m}{it}{<->\Hv@@scale \UnicodeFontFile{texgyreheros-italic}{\UnicodeFontTeXLigatures }}{}
+\DeclareFontShape{TU}{phv}{m}{sc}{<->\Hv@@scale \UnicodeFontFile{texgyreheros-regular}{\UnicodeFontTeXLigatures +smcp;}}{}
+\DeclareFontShape{TU}{phv}{m}{sl}{<->ssub * phv/m/it}{}
+\DeclareFontShape{TU}{phv}{b}{n}{<->\Hv@@scale \UnicodeFontFile{texgyreheros-bold}{\UnicodeFontTeXLigatures }}{}
+\DeclareFontShape{TU}{phv}{b}{it}{<->\Hv@@scale \UnicodeFontFile{texgyreheros-bolditalic}{\UnicodeFontTeXLigatures }}{}
+\DeclareFontShape{TU}{phv}{b}{sc}{<->\Hv@@scale \UnicodeFontFile{texgyreheros-bold}{\UnicodeFontTeXLigatures +smcp;}}{}
+\DeclareFontShape{TU}{phv}{b}{sl}{<->ssub * phv/b/it}{}
+\DeclareFontShape{TU}{phv}{bx}{n}{<->ssub * phv/b/n}{}
+\DeclareFontShape{TU}{phv}{bx}{it}{<->ssub * phv/b/it}{}
+\DeclareFontShape{TU}{phv}{bx}{sc}{<->ssub * phv/b/sc}{}
+\DeclareFontShape{TU}{phv}{bx}{sl}{<->ssub * phv/b/it}{}
+\endinput
