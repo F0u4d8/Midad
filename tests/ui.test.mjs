@@ -3,7 +3,7 @@ import assert from "node:assert";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import { after, before, describe, test } from "node:test";
-import { launch, start, stop, until } from "./app.mjs";
+import { launch, start, stop, tool, until } from "./app.mjs";
 
 before(start);
 after(stop);
@@ -412,8 +412,9 @@ describe("Midad UI", { concurrency: 4 }, () => {
       await app.menu("add-doi");
       await app.answer(doi);
     };
-    await add("not a doi");
-    await app.shows("That isn't a DOI");
+    await add("nothing like this");
+    await app.shows("No paper found");
+    assert.equal(app.searched, "nothing like this");
     await app.cursorIn("knuth84");
     await app.page.keyboard.press("Alt+ArrowRight");
     app.bibtex = "@article{Doe_2021, title={Cats}, DOI={10.1234/x}, year={2021} }";
@@ -423,9 +424,55 @@ describe("Midad UI", { concurrency: 4 }, () => {
     await add("10.1234/x");
     await app.shows("Already had Doe_2021");
     assert.equal(app.read("p/refs.bib").match(/Doe_2021/g).length, 1);
+    app.papers = [
+      { doi: "https://doi.org/10.1234/other", display_name: "Dogs" },
+      { doi: "https://doi.org/10.1234/x", display_name: "Cats", publication_year: 2021, authorships: [{ author: { display_name: "Jane Doe" } }] },
+    ];
+    await add("cats doe");
+    await app.page.click('dialog.pick button:has-text("Jane Doe · 2021")');
+    await app.shows("Already had Doe_2021");
     app.bibtex = "";
     await add("10.1234/unknown");
     await app.shows("doi.org doesn't know this DOI");
+  });
+
+  test("cites from Zotero and from dropped PDFs", async (t) => {
+    const app = await launch(t, { ...PROJECT, "paper.tex": "\\documentclass{article}\\title{A Long Study of Efficient Cats}\\author{J. Doe}\\begin{document}\\maketitle\nSee 10.1234/cited and 10.1234/own here.\n\\end{document}", "figure.png": "x" });
+    execFileSync(tool("tectonic"), ["--chatter", "minimal", app.at("paper.tex")], { stdio: "ignore" });
+    await openProject(app);
+    app.zotero = [{ meta: { parsedDate: "1984" }, data: { title: "The TeXbook", creators: [{ firstName: "Donald", lastName: "Knuth" }] },
+      bibtex: "\n@book{knuth_texbook_1984,\n\ttitle = {The {TeXbook}},\n\tannote = {private},\n\tyear = {1984},\n}\n" }];
+    await app.menu("add-doi");
+    await app.answer("texbook");
+    await app.page.click('dialog.pick button:has-text("In your Zotero library")');
+    await app.shows("Added knuth_texbook_1984 in refs.bib");
+    assert.match(app.read("p/refs.bib"), /@book\{knuth_texbook_1984,\n  title = \{The \{TeXbook\}\},\n  year = \{1984\}\n\}/);
+    assert.equal(app.doi, undefined);
+
+    // The first DOI on the page is a cited paper's: its title isn't the PDF's.
+    app.zotero = "blocked";
+    app.answers.push("Cite");
+    Object.defineProperty(app, "bibtex", { get: () => `@article{K, title={${app.doi === "10.1234/own" ? "A Long Study of {Efficient} Cats" : "Something Else"}}, DOI={${app.doi}}, year={2020}}` });
+    await app.drop("paper.pdf");
+    await app.shows("Added K in refs.bib");
+    assert.equal(app.doi, "10.1234/own");
+    assert.doesNotMatch(app.read("p/refs.bib"), /cited/);
+
+    // No DOI fits: the title is searched for, and Zotero's setting is explained.
+    Object.defineProperty(app, "bibtex", { value: "@article{Z, title={Other}, year={2021}}" });
+    app.papers = [{ doi: "https://doi.org/10.1234/z", display_name: "Other" }];
+    app.answers.push("Cite");
+    await app.drop("paper.pdf");
+    await app.page.waitForSelector("dialog[open] input[name=text]");
+    assert.equal(await app.page.inputValue("dialog[open] input[name=text]"), "A Long Study of Efficient Cats");
+    await app.page.keyboard.press("Enter");
+    await app.page.waitForSelector('dialog.pick button:has-text("Allow other applications")');
+    await app.page.click('dialog.pick button:has-text("Other")');
+    await app.shows("Added Z in refs.bib");
+
+    app.answers.push("Insert as Figure");
+    await app.drop("paper.pdf");
+    await app.shows("Added figures/paper.png"); // the stand-in names every image .png
   });
 
   test("export warns about problems first", async (t) => {
@@ -441,6 +488,161 @@ describe("Midad UI", { concurrency: 4 }, () => {
     await app.shows("Exported 2 files to out.zip");
     assert.equal(app.asked.length, 1);
     assert(fs.existsSync(app.at("out.zip")));
+  });
+
+  test("pasted cells become a table, images become figures", async (t) => {
+    const png = fs.readFileSync(new URL("../src-tauri/icons/32x32.png", import.meta.url));
+    const app = await launch(t, { ...PROJECT, "My plot.png": png });
+    await openProject(app);
+    await app.cursorIn("chapters/one");
+    await app.page.keyboard.press("Meta+ArrowRight");
+    await app.paste({ text: "x\ty\n1\t2\n", html: "<table><tr><td>x" });
+    await until("table", async () => (await app.text()).includes("\\begin{tabular}{rr}") || (await app.text()));
+    assert.match(await app.text(), /x & y \\\\/);
+    await app.page.keyboard.type("Results");
+    await app.page.keyboard.press("Tab");
+    await app.page.keyboard.type("res");
+    await until("fields filled", async () => /\\caption\{Results\}\s+\\label\{tab:res\}/.test(await app.text()) || (await app.text()));
+
+    await app.page.keyboard.press("Meta+ArrowDown");
+    await app.paste({ text: "\tindented code" });
+    await until("plain paste", async () => (await app.text()).endsWith("indented code"));
+    await app.paste({ files: [{ name: "image.png", type: "image/png", base64: png.toString("base64") }] });
+    await app.shows("Added figures/figure.png");
+    assert(fs.readFileSync(app.at("p/figures/figure.png")).equals(png));
+    const text = await app.text();
+    assert.match(text, /\\documentclass\{article\}\n\\usepackage\{graphicx\}/);
+    assert.match(text, /\\includegraphics\[width=0\.8\\linewidth\]\{figures\/figure\.png\}/);
+
+    await app.click("chapters/one.tex");
+    await app.shows("p/chapters/one.tex");
+    await app.drop("My plot.png");
+    await app.shows("Added figures/My-plot.png");
+    await until("figure", async () => (await app.text()).includes("\\label{fig:My-plot}"));
+    await app.page.waitForSelector('#files button[data-path="figures/My-plot.png"]');
+    await app.menu("new");
+    await until("empty", async () => (await app.text()) === "");
+    await app.drop("My plot.png");
+    await app.shows("Save the document first");
+  });
+
+  test("Check Paper lists problems and goes to them", async (t) => {
+    const app = await launch(t, { ...PROJECT, "p/chapters/one.tex": "text\n% TODO: more\n\\cite{knuth84}\n",
+      "p/main.tex": PROJECT["p/main.tex"].replace("\\end{doc", "\\bibliography{refs}\n\\end{doc") });
+    await openProject(app);
+    app.exported = { ok: true, log: "", files: ["main.tex"], outside: [] };
+    await app.menu("check");
+    await app.page.waitForSelector("dialog.pick");
+    assert.deepEqual(await app.page.$$eval("dialog.pick form > div button", (b) => b.map((x) => x.textContent)),
+      ["Left to do: TODO: moreone.tex:2", "The reference “knuth84” has no author, publisher, yearrefs.bib:1"]);
+    await app.page.click('dialog.pick button:has-text("TODO")');
+    await app.shows("p/chapters/one.tex");
+    await until("cursor on line 2", async () => (await app.page.textContent(".cm-activeLine")) === "% TODO: more");
+  });
+
+  test("Show Changes: asks for a version, then for a file", async (t) => {
+    const app = await launch(t, PROJECT);
+    await openProject(app);
+    await app.menu("changes");
+    await until("asked before downloading", () => app.asked.at(-1) === "Set Up Change Marking");
+    assert(!app.latexdiff);
+    app.answers.push("Download");
+    app.versions = [{ id: "abc", time: 1, author: "Me", subject: "Submitted" }];
+    app.picks.push(app.at("out.pdf"));
+    await until("version list", async () => (await app.menu("changes"), !!(await app.page.$("dialog.pick"))));
+    await app.page.click('dialog.pick button:has-text("Submitted")');
+    await app.shows("Saved out.pdf");
+    assert.equal(app.changes[0].version, "abc");
+    app.versions = [];
+    app.picks.push(app.at("v1.tex"), app.at("out2.pdf"));
+    await app.menu("changes");
+    await app.shows("Saved out2.pdf");
+    assert.deepEqual([app.changes[1].version, app.changes[1].old], [null, app.at("v1.tex")]);
+  });
+
+  test("GitHub: connect, publish, sync, invite and open", async (t) => {
+    const app = await launch(t, PROJECT);
+    const { github } = app;
+    await app.menu("github-sync");
+    await app.shows("Open the paper's folder first");
+    await openProject(app);
+
+    // First use: nothing is downloaded without asking, and a failed download can be tried again.
+    github.ready = false;
+    await app.menu("github-sync");
+    await until("asked", () => app.asked.at(-1) === "Set Up GitHub");
+    assert(!github.ready);
+    github.offline = true;
+    app.answers.push("Download");
+    await until("download failed", async () => (await app.menu("github-sync"), app.lastMessage === "no internet connection"));
+    github.offline = false;
+    app.answers.push("Download");
+    github.sync.push({ pulled: false, pushed: false, conflicts: [] });
+    await app.menu("github-sync");
+    await app.shows("Already up to date");
+    assert(github.ready);
+    github.calls.length = 0;
+
+    // Not signed in: the code shows, and cancelling stops there.
+    github.user = null;
+    await app.menu("github-publish");
+    await until("code", async () => (await app.page.textContent("dialog .code").catch(() => "")) === "ABCD-1234");
+    await app.page.click("dialog[open] footer button:last-child");
+    await until("closed", async () => !(await app.page.$("dialog .code")));
+    await until("idle", async () => !(await app.status()).includes("Publishing"));
+    assert.deepEqual(github.calls, []);
+    await app.menu("github-publish");
+    await until("code again", async () => (await app.page.textContent("dialog .code").catch(() => "")) === "ABCD-1234");
+    await app.page.click("dialog[open] footer button:first-child");
+    await until("GitHub opened", () => github.calls.length === 1);
+    github.calls.length = 0;
+    github.accept();
+
+    await app.page.waitForSelector("dialog[open] input[name=text]");
+    app.answers.push("Private");
+    await app.answer("my ورقة paper!");
+    await app.shows("Published to github.com/me/my-paper");
+    assert.deepEqual(github.calls.pop(), { dir: app.at("p"), name: "my-paper", private: true });
+    assert.match(app.lastMessage, /main\.tex/);
+
+    // Unsaved text is saved first, and what others changed shows up in the editor and the sidebar.
+    let uploaded;
+    github.sync.push(() => {
+      uploaded = app.read("p/main.tex");
+      app.write("p/main.tex", uploaded + "% from a co-author\n");
+      app.write("p/new.tex", "new");
+      return { pulled: true, pushed: true, conflicts: [] };
+    });
+    await app.typeAtEnd("% mine\n");
+    await app.menu("github-sync");
+    await app.shows("Synced: got new changes and uploaded yours");
+    assert.match(uploaded, /% mine/);
+    assert.match(await app.text(), /% from a co-author/);
+    await app.page.waitForSelector('#files button[data-path="new.tex"]');
+
+    const conflict = { pulled: false, pushed: false, conflicts: ["main.tex"] };
+    github.sync.push(conflict, conflict, { pulled: true, pushed: true, conflicts: [] }, "no internet connection");
+    await app.menu("github-sync");
+    await app.shows("Not synced");
+    github.calls.length = 0;
+    app.answers.push("Keep Theirs");
+    await app.menu("github-sync");
+    await until("decided", () => github.calls.length === 2);
+    assert.deepEqual(github.calls, [{ keep: null }, { keep: "theirs" }]);
+    await app.shows("Synced");
+    await app.menu("github-sync");
+    await until("failure shown", () => app.lastMessage === "no internet connection");
+
+    await until("idle again", async () => !(await app.status()).includes("Syncing"));
+    await app.menu("github-invite");
+    await app.page.waitForSelector("dialog[open] input[name=text]");
+    await app.answer("friend");
+    await app.shows("Invited friend");
+    await app.menu("github-clone");
+    await app.page.waitForSelector("dialog[open] input[name=text]");
+    app.picks.push(app.dir);
+    await app.answer("friend/paper");
+    await app.shows("cloned/main.tex");
   });
 
   test("Arabic: templates, switching language, flipping a line", async (t) => {
@@ -471,7 +673,7 @@ describe("Midad UI", { concurrency: 4 }, () => {
 
   test("templates build and PDF search finds text", async (t) => {
     const app = await launch(t, {}, { tex: true });
-    for (const name of ["mixed", "arabic", "article"]) {
+    for (const name of ["mixed", "arabic", "ieee", "lncs", "elsevier", "thesis", "thesis-arabic", "article"]) {
       app.answers.push("Don't Save");
       await app.menu(`template-${name}`);
       await until("opened", async () => (await app.status()).startsWith("Untitled"));

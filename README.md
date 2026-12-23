@@ -33,13 +33,30 @@ Midad reopens your last project where you left it (File → Open Recent has the 
 
 - **Spelling** in English, French and Arabic uses the macOS spell checker and skips commands and math. Right-click an underlined word for suggestions, or press `⌘;` for the next one.
 - **Outline:** the sidebar (`⌘⌥S`) lists the document's sections, following `\input`. `⌘⌥F` searches the PDF.
-- **Citations:** `⌘⇧R` takes a DOI, adds the entry from doi.org to your `.bib` file and inserts the `\cite`.
-- **Arabic:** File → New from Template has Arabic and mixed documents. `⌘⇧E` starts (and then leaves) text in the other language; `⌘⇧D` flips the direction of a line that starts with a word in the other language.
-- **Export for Submission** (File menu) makes a zip with only the files the paper uses, plus the finished bibliography (`.bbl`), and lists missing images and undefined references first.
+- **Citations:** `⌘⇧R` takes a title, an author or a DOI. It searches your [Zotero](https://www.zotero.org) library, [OpenAlex](https://openalex.org) and [Crossref](https://www.crossref.org), adds the entry from doi.org to your `.bib` file and inserts the `\cite`.
+- **Zotero:** keep it open, and once turn on *Settings → Advanced → Allow other applications on this computer to communicate with Zotero*. Your own papers are then listed first, including those without a DOI. Your notes, tags and abstracts aren't copied to the `.bib` file.
+- **PDFs of papers:** drop one on the window and choose Cite. Midad finds its DOI on the first page, or lets you search by its title. The PDF itself isn't copied into your project.
+- **Figures:** paste a screenshot or drop an image. Midad copies it to `figures/` next to the main document and writes the figure with a caption and label. GIF, TIFF, HEIC and WebP become PNG.
+- **Tables:** cells copied from Excel, Google Sheets or a web page paste as a LaTeX table.
+- **Templates:** File → New from Template has IEEE, Springer LNCS, Elsevier and thesis documents.
+- **Arabic:** there are Arabic, mixed and Arabic/French thesis templates. `⌘⇧E` starts (and then leaves) text in the other language; `⌘⇧D` flips the direction of a line that starts with a word in the other language.
+- **Check Paper** (File menu) lists what to fix before submitting: errors, undefined references, TODOs, figures and tables the text never mentions, labels used twice, and cited `.bib` entries with missing fields. Choose one to go there.
+- **Show Changes for Reviewers** (File menu) makes a PDF that marks added and removed text since an earlier version: a commit of the paper's Git repository (each Sync with GitHub makes one), or an older `.tex` file. It uses [latexdiff](https://ctan.org/pkg/latexdiff), which Midad offers to download (0.3 MB) if you don't have it.
+- **Export for Submission** (File menu) makes a zip with only the files the paper uses, plus the finished bibliography (`.bbl`), and shows the same list of problems first.
+
+## GitHub
+
+Open the paper's folder, then use the **GitHub** menu. GitHub support is optional: the first time you use it, Midad offers to download the [GitHub CLI](https://cli.github.com) (about 15 MB, checksum-verified), unless you already have it. Then it asks you to connect, with a code to enter on github.com. The GitHub CLI keeps your sign-in in the macOS keychain. Git itself comes from Apple's command line developer tools, which macOS offers to install if they're missing.
+
+- **Publish to GitHub** lists the files it will upload, then creates a private or public repository on your account.
+- **Sync** (`⌘⇧P`) saves, downloads what your co-authors changed, combines it with your changes and uploads the result. If you both changed the same lines, Midad asks whose to keep; the other version stays in the history.
+- **Invite a Collaborator** lets someone edit the paper by their GitHub username. They accept GitHub's invitation, then use **Open from GitHub**.
+
+Built PDFs and LaTeX's temporary files aren't uploaded. Any other new file in the folder is, at the next sync. A folder that is already a Git repository keeps its history and its `origin`.
 
 ## Projects
 
-Open a project as a folder (`⌘⇧O`), a zip such as an Overleaf download, or a single `.tex` file (`⌘O`). You can also drop any of them on the window. A zip is extracted into a new folder next to it. In a folder, the sidebar lists its LaTeX files and images (right-click to create, rename or move to the Trash; click an image to preview it), and Midad builds the main document (the one nearest the top folder: `main.tex`, else the last edited file with `\documentclass`). Editing an `\input` chapter or the `.bib` file rebuilds the main document. To pin it explicitly, start a file with `% !TEX root = ../main.tex`. Try [`examples/project`](examples/project).
+Open a project as a folder (`⌘⇧O`), a zip such as an Overleaf download, or a single `.tex` file (`⌘O`). You can also drop any of them on the window. A zip is extracted into a new folder next to it (without its `.git` folder, whose settings could run programs). In a folder, the sidebar lists its LaTeX files and images (right-click to create, rename or move to the Trash; click an image to preview it), and Midad builds the main document (the one nearest the top folder: `main.tex`, else the last edited file with `\documentclass`). Editing an `\input` chapter or the `.bib` file rebuilds the main document. To pin it explicitly, start a file with `% !TEX root = ../main.tex`. Try [`examples/project`](examples/project).
 
 BibTeX (`\bibliography{...}`) works out of the box with Tectonic; `biblatex` needs [biber](https://github.com/plk/biber) 2.17 installed.
 

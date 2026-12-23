@@ -15,24 +15,29 @@ import { defaultKeymap, history, historyKeymap, redo, toggleComment, undo } from
 import {
   searchKeymap, highlightSelectionMatches, openSearchPanel, findNext, findPrevious, gotoLine,
 } from "@codemirror/search";
-import { autocompletion, completionKeymap, closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
+import { autocompletion, completionKeymap, closeBrackets, closeBracketsKeymap, snippet } from "@codemirror/autocomplete";
 import { lintGutter, lintKeymap, nextDiagnostic, openLintPanel, setDiagnostics, type Diagnostic } from "@codemirror/lint";
 import { stex } from "@codemirror/legacy-modes/mode/stex";
 import { oneDark } from "@codemirror/theme-one-dark";
 import { bidiLines, flipLine, otherLanguage } from "./bidi";
 import { addEntry, bibFiles, cleanDoi } from "./cite";
+import { checkPaper, type Issue, type Source } from "./check";
 import { explain, isFile, parseLog, undefinedKeys, type Problem } from "./diagnostics";
-import { ask, contextMenu, type Item } from "./dialogs";
+import { ask, contextMenu, pick, type Item } from "./dialogs";
+import * as github from "./github";
+import { figure, graphicxAt, imageStem, isImage, table } from "./insert";
 import { outline } from "./outline";
 import type { Spot } from "./pdf";
 import type { LspDiagnostic } from "./lsp";
-import { isInside, magicRoot } from "./paths";
+import { isInside, magicRoot, resolveFrom } from "./paths";
 import { emitPlugin, pluginSnippets, runPluginCommand, startPlugins } from "./plugins";
+import { doisOf, guessTitle, isAbout } from "./paper";
+import { fromCrossref, fromOpenAlex, fromZotero, merge, type Paper } from "./search";
 import { openSettings, settings, store, stored } from "./settings";
 import { checkSpelling, nextMisspelled, spelling } from "./spell";
-import articleTemplate from "./templates/article.tex?raw";
-import arabicTemplate from "./templates/arabic.tex?raw";
-import mixedTemplate from "./templates/mixed.tex?raw";
+
+// "./templates/thesis.tex" -> text; File → New from Template opens it with the id "template-thesis".
+const templates = import.meta.glob<string>("./templates/*.tex", { query: "?raw", import: "default", eager: true });
 
 // Keys owned by the native menu (src-tauri/src/menu.rs). The editor must not bind them too,
 // or one keypress would run the action twice.
@@ -90,6 +95,7 @@ const extensions = [
   bidiLines, // Arabic lines flow RTL, LaTeX lines LTR
   pluginSnippets,
   spelling,
+  EditorView.domEventHandlers({ paste: (e) => pasteSpecial(e) }),
   EditorView.updateListener.of((u) => {
     if (u.docChanged || u.selectionSet) soon();
     if (!u.docChanged) return;
@@ -541,6 +547,10 @@ async function trashItem(rel: string) {
   await refreshTree();
 }
 
+/** A file's text, as in the editor if it's open there; null if it can't be read. */
+const readText = async (p: string) =>
+  p === path ? view.state.doc.toString() : (await invoke<{ text: string | null } | null>("read_file", { path: p }).catch(() => null))?.text ?? null;
+
 let outlined = ""; // what the sidebar shows
 let outlining = 0;
 /** Sections of the main document, below the files. */
@@ -548,9 +558,7 @@ async function refreshOutline() {
   if (sideEl.hidden) return;
   const mine = ++outlining;
   const main = path && root?.endsWith(".tex") ? root : path; // an untitled document has only itself
-  const read = async (p: string) =>
-    p === path ? view.state.doc.toString() : (await invoke<{ text: string | null } | null>("read_file", { path: p }).catch(() => null))?.text ?? null;
-  const items = main?.endsWith(".tex") ? await outline(main, read) : await outline("", async (p) => (p ? null : view.state.doc.toString()));
+  const items = main?.endsWith(".tex") ? await outline(main, readText) : await outline("", async (p) => (p ? null : view.state.doc.toString()));
   const now = JSON.stringify(items);
   if (mine !== outlining || now === outlined) return;
   outlined = now;
@@ -566,52 +574,265 @@ async function refreshOutline() {
   }));
 }
 
-/** Edit → Add Citation from DOI: put the entry in the .bib file and \cite it here. */
-async function addCitation() {
+/** Insert a snippet at the cursor, on lines of its own. */
+function insertBlock(template: string) {
+  const { from, to } = view.state.selection.main;
+  const [first, last] = [view.state.doc.lineAt(from), view.state.doc.lineAt(to)];
+  const before = view.state.sliceDoc(first.from, from).trim() ? "\n" : "";
+  const after = view.state.sliceDoc(to, last.to).trim() ? "\n" : "";
+  snippet(before + template + after)(view, null, from, to);
+  view.focus();
+}
+
+/** Spreadsheet cells become a table, images become figures. False: paste as usual. */
+function pasteSpecial(e: ClipboardEvent): boolean {
+  const data = e.clipboardData;
+  if (!data || (path && !path.endsWith(".tex"))) return false;
+  const text = data.getData("text/plain");
+  // Tabs alone could be indented code; a spreadsheet also offers its cells as an HTML table.
+  const cells = /<table/i.test(data.getData("text/html")) && text.includes("\t") ? table(text) : null;
+  if (cells) {
+    e.preventDefault();
+    insertBlock(cells);
+    flash("Pasted as a table. Press Tab to go from the caption to the label");
+    return true;
+  }
+  const files = [...data.files];
+  const images = files.filter((f) => f.type.startsWith("image/") && f.type !== "image/svg+xml");
+  if (!images.length || (text.trim() && !files.some((f) => text.includes(f.name)))) return false; // text with a picture of itself
+  e.preventDefault();
+  void addFigures(async () => {
+    const out = [];
+    for (const f of images) {
+      const from = await invoke<string>("paste_image", new Uint8Array(await f.arrayBuffer()), { headers: { ext: f.type.slice(6) } });
+      // A screenshot arrives as "image.png".
+      out.push({ from, stem: /^image\.\w+$/i.test(f.name) ? "figure" : imageStem(f.name) });
+    }
+    return out;
+  });
+  return true;
+}
+
+/** Copy images to figures/ beside the main document and insert a figure for each. */
+async function addFigures(images: () => Promise<{ from: string; stem: string }[]>) {
+  const here = path;
+  if (!here || !root) return flash("Save the document first, so Midad knows where the images belong");
+  if (!here.endsWith(".tex")) return flash("Open the .tex file the figure belongs in first");
+  const dir = dirName(root); // TeX looks for images from the main document's folder
+  try {
+    for (const { from, stem } of await images()) {
+      const file = isInside(from, dir) && /\.(png|jpe?g|pdf)$/i.test(from) ? from.slice(dir.length + 1)
+        : `figures/${await invoke<string>("add_image", { from, dir: `${dir}/figures`, stem })}`;
+      if (path !== here) return flash(`Saved ${file}, but another document is open now`);
+      const at = here === root ? graphicxAt(view.state.doc.toString()) : null;
+      if (at !== null) view.dispatch({ changes: { from: at, insert: "\n\\usepackage{graphicx}" } });
+      insertBlock(figure(file));
+      const missing = here !== root && graphicxAt((await readText(root!)) ?? "") !== null;
+      flash(missing ? `Added ${file}. Put \\usepackage{graphicx} in ${baseName(root!)} to show it` : `Added ${file}. Press Tab to go from the caption to the label`);
+    }
+  } catch (e) {
+    flash(`Couldn't add the image: ${e}`);
+  }
+  await refreshTree();
+}
+
+/** Papers by title or author, in Zotero and online, for the user to choose from. */
+async function findPaper(query: string): Promise<Paper | null> {
+  flash("Searching…");
+  const [zotero, a, b] = await Promise.allSettled([
+    invoke<string | null>("search_zotero", { query }).then((json) => (json ? fromZotero(json) : [])), // null: not running
+    invoke<string>("search_papers", { query, crossref: false }).then(fromOpenAlex),
+    invoke<string>("search_papers", { query, crossref: true }).then(fromCrossref),
+  ]);
+  const papers = (r: PromiseSettledResult<Paper[]>) => (r.status === "fulfilled" ? r.value : []);
+  const found = merge(papers(a), papers(b), papers(zotero));
+  if (!found.length && a.status === "rejected" && b.status === "rejected") throw a.reason;
+  if (!found.length) {
+    flash("No paper found. Try fewer words, or its DOI");
+    return null;
+  }
+  const blocked = zotero.status === "rejected" && zotero.reason === "blocked"
+    ? [{ text: "Zotero is open, but Midad can't search it", detail: "In Zotero, open Settings → Advanced and turn on “Allow other applications on this computer to communicate with Zotero”" }] : [];
+  const i = await pick("Which paper?", [...found.map((p) => ({ text: p.title, detail: p.detail })), ...blocked]);
+  return i === null ? null : found[i] ?? null;
+}
+
+/** Edit → Add Citation. `guess` is filled in for the user to check. */
+async function addCitation(guess = "") {
   if (!path || !root) return flash("Save the document first, so Midad knows where the .bib file belongs");
-  const typed = await ask("Add Citation", "DOI or doi.org link", "", "Add");
+  const typed = await ask("Add Citation", "Title, author or DOI", guess, "Find");
   if (!typed) return;
-  const doi = cleanDoi(typed);
-  if (!doi) return flash("That isn't a DOI. A DOI looks like 10.1145/3442188.3445922");
-  flash("Looking up the DOI…");
   const here = path;
   try {
-    const entry = await invoke<string>("fetch_bibtex", { doi });
-    const doc = view.state.doc.toString();
-    if (path === here && here.endsWith(".bib")) {
-      const { text, key, added } = addEntry(doc, entry, doi);
-      const from = doc.trimEnd().length;
-      if (added) view.dispatch({ changes: { from, to: doc.length, insert: text.slice(from) }, scrollIntoView: true });
-      return flash(added ? `Added ${key}` : `${key} is already in this file`);
-    }
-    type Source = { text: string | null; stamp: string };
-    const readFile = (p: string) => invoke<Source>("read_file", { path: p }).catch(() => null);
-    const named = bibFiles(root, root === path ? doc : (await readFile(root))?.text ?? "");
-    const inProject = project?.files.filter((f) => f.endsWith(".bib")).map((f) => `${project!.dir}/${f}`) ?? [];
-    const choices = [...named, ...(named.length || inProject.length !== 1 ? [] : inProject)];
-    let bib = choices[0] ?? `${dirName(root)}/refs.bib`;
-    let old: Source | null = null;
-    for (const c of choices) if ((old = await readFile(c))) { bib = c; break; }
-    old ??= await readFile(bib);
-    if (old?.text === null) throw new Error(`${baseName(bib)} isn't UTF-8. Open and edit it once, so Midad converts it`);
-    const { text, key, added } = addEntry(old?.text ?? "", entry, doi);
-    if (added) {
-      await invoke("write_file", { path: bib, contents: text, expected: old?.stamp ?? null });
-      (await import("./lsp")).changedOnDisk(bib, text);
-      await refreshTree();
-    }
-    if (path !== here) return flash(`Added ${key} to ${baseName(bib)}`);
-    const { from, to } = view.state.selection.main;
-    const line = view.state.doc.lineAt(from);
-    const before = view.state.sliceDoc(line.from, from);
-    const inCite = /\\[A-Za-z]*cite[A-Za-z]*\*?(?:\[[^\]]*\])*\{[^{}]*$/.test(before); // add to the \cite the cursor is in
-    const insert = !inCite ? `\\cite{${key}}` : (/[{,]\s*$/.test(before) ? "" : ",") + key + (/^\s*[},]/.test(view.state.sliceDoc(to, line.to)) ? "" : ",");
-    view.dispatch({ changes: { from, to, insert }, selection: { anchor: from + insert.length }, userEvent: "input" });
-    view.focus();
-    flash(`${added ? "Added" : "Already had"} ${key} in ${baseName(bib)}` +
-      (named.length ? "" : `. To print the references, put \\bibliographystyle{plain}\\bibliography{${baseName(bib).replace(/\.bib$/, "")}} before \\end{document}`));
+    const doi = cleanDoi(typed);
+    const paper = doi ? { doi, bibtex: "" } : await findPaper(typed);
+    if (!paper) return;
+    if (!paper.bibtex) flash("Looking up the DOI…");
+    await cite(paper.bibtex || (await invoke<string>("fetch_bibtex", { doi: paper.doi })), paper.doi, here);
   } catch (e) {
     flash(`Couldn't add the citation: ${e instanceof Error ? e.message : e}`);
+  }
+}
+
+/** Cite the paper in a PDF file: by its DOI, or by its title if there's none to be sure of. */
+async function citePdf(file: string) {
+  if (!path || !root) return flash("Save the document first, so Midad knows where the .bib file belongs");
+  const here = path;
+  flash(`Reading ${baseName(file)}…`);
+  let guess = "";
+  try {
+    const page = await (await import("./pdf")).readFirstPage(await invoke<ArrayBuffer>("read_bytes", { path: file }));
+    guess = guessTitle(page);
+    for (const doi of doisOf(page)) {
+      const entry = await invoke<string>("fetch_bibtex", { doi }).catch(() => "");
+      if (isAbout(entry, page)) return await cite(entry, doi, here);
+    }
+  } catch (e) {
+    console.warn("pdf:", e); // damaged or locked: the user can still type the title
+  }
+  await addCitation(guess || baseName(file).replace(/\.pdf$/i, "").replace(/[_-]+/g, " "));
+}
+
+/** Dropped files: images become figures, papers get cited, projects open. */
+async function dropped(paths: string[]) {
+  const pdfs = paths.filter((p) => /\.pdf$/i.test(p) && !(project && isInside(p, project.dir))); // the project's own are figures
+  const images = paths.filter((p) => isImage(p) && !pdfs.includes(p)); // they go where the cursor is
+  if (!pdfs.length && !images.length) return openAny(paths[0]);
+  if (pdfs.length) {
+    const many = pdfs.length > 1;
+    const choice = path?.endsWith(".bib") ? "Cite" : await message(many ? `Cite these ${pdfs.length} papers, or insert them as figures?` : `Cite the paper “${baseName(pdfs[0])}”, or insert it as a figure?`,
+      { title: "PDF dropped", buttons: { yes: "Cite", no: "Insert as Figure", cancel: "Cancel" } });
+    if (choice === "Cite") for (const p of pdfs) await citePdf(p);
+    else if (choice === "Insert as Figure") images.push(...pdfs);
+  }
+  if (images.length) await addFigures(async () => images.map((from) => ({ from, stem: imageStem(from) })));
+}
+
+/** Put a BibTeX entry in the .bib file and \cite it in the open file, if that's still `here`. Throws. */
+async function cite(entry: string, doi: string, here: string) {
+  if (!root) return;
+  const doc = view.state.doc.toString();
+  if (path === here && here.endsWith(".bib")) {
+    const { text, key, added } = addEntry(doc, entry, doi);
+    const from = doc.trimEnd().length;
+    if (added) view.dispatch({ changes: { from, to: doc.length, insert: text.slice(from) }, scrollIntoView: true });
+    return flash(added ? `Added ${key}` : `${key} is already in this file`);
+  }
+  type Source = { text: string | null; stamp: string };
+  const readFile = (p: string) => invoke<Source>("read_file", { path: p }).catch(() => null);
+  const named = bibFiles(root, root === path ? doc : (await readFile(root))?.text ?? "");
+  const inProject = project?.files.filter((f) => f.endsWith(".bib")).map((f) => `${project!.dir}/${f}`) ?? [];
+  const choices = [...named, ...(named.length || inProject.length !== 1 ? [] : inProject)];
+  let bib = choices[0] ?? `${dirName(root)}/refs.bib`;
+  let old: Source | null = null;
+  for (const c of choices) if ((old = await readFile(c))) { bib = c; break; }
+  old ??= await readFile(bib);
+  if (old?.text === null) throw new Error(`${baseName(bib)} isn't UTF-8. Open and edit it once, so Midad converts it`);
+  const { text, key, added } = addEntry(old?.text ?? "", entry, doi);
+  if (added) {
+    await invoke("write_file", { path: bib, contents: text, expected: old?.stamp ?? null });
+    (await import("./lsp")).changedOnDisk(bib, text);
+    await refreshTree();
+  }
+  if (path !== here) return flash(`Added ${key} to ${baseName(bib)}`);
+  const { from, to } = view.state.selection.main;
+  const line = view.state.doc.lineAt(from);
+  const before = view.state.sliceDoc(line.from, from);
+  const inCite = /\\[A-Za-z]*cite[A-Za-z]*\*?(?:\[[^\]]*\])*\{[^{}]*$/.test(before); // add to the \cite the cursor is in
+  const insert = !inCite ? `\\cite{${key}}` : (/[{,]\s*$/.test(before) ? "" : ",") + key + (/^\s*[},]/.test(view.state.sliceDoc(to, line.to)) ? "" : ",");
+  view.dispatch({ changes: { from, to, insert }, selection: { anchor: from + insert.length }, userEvent: "input" });
+  view.focus();
+  flash(`${added ? "Added" : "Already had"} ${key} in ${baseName(bib)}` +
+    (named.length ? "" : `. To print the references, put \\bibliographystyle{plain}\\bibliography{${baseName(bib).replace(/\.bib$/, "")}} before \\end{document}`));
+}
+
+type Export = { ok: boolean; log: string; files: string[]; outside: string[] };
+
+/** Everything to fix before submitting, plus the files the paper uses (staged for the export). */
+async function inspect(main: string): Promise<{ files: string[]; issues: Issue[] }> {
+  const r = await invoke<Export>("prepare_export", { path: main, project: project?.dir ?? null, ...engine() });
+  const tex: Source[] = [];
+  await outline(main, async (file) => { // reads every \input file, in order
+    const text = await readText(file);
+    if (text !== null) tex.push({ file, text });
+    return text;
+  });
+  const bibs: Source[] = [];
+  for (const file of new Set(tex.flatMap((s) => bibFiles(main, s.text)))) {
+    const text = await readText(file);
+    if (text !== null) bibs.push({ file, text });
+  }
+  const issues = [
+    ...(r.ok ? [] : [{ text: "The paper doesn't build" }]),
+    ...parseLog(r.log).filter((p) => p.severity === "error").map((p) => ({ text: `${p.message} ${p.token ?? ""}`.trim(), file: resolveFrom(main, p.file), line: p.line })),
+    ...[...new Set(undefinedKeys(r.log).map((u) => `Undefined: \\${u.kind}{${u.key}}`))].map((text) => ({ text })),
+    ...r.outside.map((f) => ({ text: `Not included, because it is outside the project folder: ${f}` })),
+    ...checkPaper(tex, bibs),
+  ];
+  return { files: r.files, issues };
+}
+const where = (i: Issue) => (i.file ? `${baseName(i.file)}:${i.line}` : "");
+
+/** File → Check Paper: a list of problems; choosing one goes there. */
+async function checkNow() {
+  if (!root?.endsWith(".tex")) return flash("Open the paper you want to check first");
+  if (!(await save(true))) return;
+  flash("Checking the paper…");
+  try {
+    const { issues } = await inspect(root);
+    if (!issues.length) return flash("No problems found");
+    flash(`${issues.length} thing${issues.length > 1 ? "s" : ""} to check`);
+    const i = await pick("Before you submit", issues.map((p) => ({ text: p.text, detail: where(p) })), "Done");
+    const { file, line } = i === null ? {} as Issue : issues[i];
+    if (file) await (file === path ? goToLine(line!) : openPath(file, line, false));
+  } catch (e) {
+    flash(`Couldn't check the paper: ${e}`);
+  }
+}
+
+let comparing = false;
+/** File → Show Changes for Reviewers: a PDF that marks what changed since an earlier version. */
+async function showChanges() {
+  if (comparing) return flash("Still comparing the last two versions…");
+  if (!root?.endsWith(".tex")) return flash("Open the paper first");
+  if (!(await save(true))) return;
+  const main = root;
+  comparing = true;
+  try {
+    if (!(await invoke<boolean>("latexdiff_ready"))) {
+      const choice = await message("Midad needs latexdiff, the standard tool for marking changes in LaTeX papers. Download it now? It's 0.3 MB, and only needed once.",
+        { title: "Set Up Change Marking", buttons: { ok: "Download", cancel: "Cancel" } });
+      if (choice !== "Download") return;
+      await invoke("latexdiff_install");
+    }
+    type Version = { id: string; time: number; author: string; subject: string };
+    const versions = await invoke<Version[]>("paper_versions", { dir: project && isInside(main, project.dir) ? project.dir : dirName(main) });
+    const n = versions.length && (await pick("Show changes since which version?", [
+      ...versions.map((v) => ({ text: v.subject, detail: `${new Date(v.time * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })} · ${v.author}` })),
+      { text: "An older .tex file…" },
+    ]));
+    if (n === null) return;
+    const version = versions[n]?.id ?? null;
+    const old = version ? null : await open({ title: "Choose the older version of the main .tex file", filters: [{ name: "LaTeX", extensions: ["tex"] }] });
+    if (!version && !old) return;
+    const target = await saveDialog({ defaultPath: main.replace(/\.tex$/, "-changes.pdf"), filters: [{ name: "PDF", extensions: ["pdf"] }] });
+    if (!target) return;
+    pluginStatus.set("changes", "Marking the changes…");
+    render();
+    const r = await invoke<{ ok: boolean; same: boolean; log: string }>("build_changes", { path: main, project: project?.dir ?? null, version, old, target, ...engine() });
+    if (r.same) return flash("Nothing changed since that version");
+    if (!r.ok) {
+      logEl.textContent = r.log;
+      return flash("The marked-up PDF couldn't be built. Click here for the log");
+    }
+    flash(`Saved ${baseName(target)}`);
+    await invoke("show_pdf", { path: target, reveal: false });
+  } catch (e) {
+    await message(`${e}`, { title: "Show Changes", kind: "error" });
+  } finally {
+    comparing = false;
+    pluginStatus.delete("changes");
+    render();
   }
 }
 
@@ -622,14 +843,8 @@ async function exportZip() {
   const main = root;
   flash("Checking the paper…");
   try {
-    type Export = { ok: boolean; log: string; files: string[]; outside: string[] };
-    const r = await invoke<Export>("prepare_export", { path: main, project: project?.dir ?? null, ...engine() });
-    const list = [
-      ...(r.ok ? [] : ["The paper doesn't build"]),
-      ...parseLog(r.log).filter((p) => p.severity === "error").map((p) => `${baseName(p.file)}:${p.line}: ${p.message} ${p.token ?? ""}`.trim()),
-      ...new Set(undefinedKeys(r.log).map((u) => `Undefined: \\${u.kind}{${u.key}}`)),
-      ...r.outside.map((f) => `Not included, because it is outside the project folder: ${f}`),
-    ];
+    const { files, issues } = await inspect(main);
+    const list = issues.map((i) => [where(i), i.text].filter(Boolean).join(": "));
     if (list.length) {
       const more = list.length > 12 ? `\n…and ${list.length - 12} more` : "";
       const choice = await message(`${list.slice(0, 12).join("\n")}${more}`,
@@ -640,11 +855,56 @@ async function exportZip() {
     const target = await saveDialog({ defaultPath: `${dirName(project?.dir ?? main)}/${name}-submission.zip`, filters: [{ name: "Zip", extensions: ["zip"] }] });
     if (!target) return flash("Export cancelled");
     await invoke("finish_export", { target });
-    flash(`Exported ${r.files.length} file${r.files.length === 1 ? "" : "s"} to ${baseName(target)}`);
+    flash(`Exported ${files.length} file${files.length === 1 ? "" : "s"} to ${baseName(target)}`);
     await invoke("show_pdf", { path: target, reveal: true });
   } catch (e) {
     flash(`Export failed: ${e}`);
   }
+}
+
+let githubBusy = false;
+/** Run one GitHub menu command at a time; its result shows in the status bar, a failure in a dialog. */
+async function onGithub(busy: string, run: (dir: string) => Promise<string | null>, needs: { project?: boolean; gh?: boolean } = {}) {
+  if (githubBusy) return flash("Still working with GitHub…");
+  if (needs.project !== false && !project) return flash("Open the paper's folder first (⌘⇧O): GitHub keeps whole folders");
+  githubBusy = true;
+  const show = (text: string) => (pluginStatus.set("github", text), render());
+  try {
+    if (needs.gh !== false && !(await invoke<boolean>("github_ready"))) {
+      if (!(await github.confirmInstall())) return;
+      show("Downloading the GitHub CLI…");
+      await invoke("github_install");
+    }
+    show(busy);
+    const text = await run(project?.dir ?? "");
+    if (text) flash(text);
+  } catch (e) {
+    await message(`${e}`, { title: "GitHub", kind: "error" });
+  } finally {
+    githubBusy = false;
+    pluginStatus.delete("github");
+    render();
+  }
+}
+
+/** What goes to GitHub is what's on disk, so save first; then show what came back. */
+const uploading = (run: (dir: string) => Promise<string | null>) => async (dir: string) => {
+  if (path && !(await save())) return error || "Not synced: the open file isn't saved";
+  try {
+    return await run(dir);
+  } finally {
+    if (project?.dir === dir) {
+      await syncWithDisk();
+      void build(); // another file of the paper may have changed
+    }
+  }
+};
+
+async function openFromGithub() {
+  const dir = await github.clone();
+  if (!dir) return null;
+  await openProject(dir);
+  return `Downloaded to ${dir}`;
 }
 
 // What "let this project run programs" is remembered for.
@@ -864,12 +1124,12 @@ const zoom = async (step: number | "fit") => pdfPath && (await import("./pdf")).
 /** Native menu items (src-tauri/src/menu.rs) by id. */
 const menuActions: Record<string, () => unknown> = {
   new: () => newFile(),
-  "template-article": () => newFile(articleTemplate),
-  "template-arabic": () => newFile(arabicTemplate),
-  "template-mixed": () => newFile(mixedTemplate),
+  ...Object.fromEntries(Object.entries(templates).map(([file, text]) => [`template-${baseName(file).replace(".tex", "")}`, () => newFile(text)])),
   "clear-recent": () => setRecent([]),
   settings: showSettings,
   export: exportZip,
+  check: checkNow,
+  changes: showChanges,
   open: openFile,
   "open-folder": openFolder,
   save: () => save(true),
@@ -884,7 +1144,7 @@ const menuActions: Record<string, () => unknown> = {
   "goto-line": () => gotoLine(view),
   comment: () => toggleComment(view),
   build: () => (path && dirty ? save(true) : build()), // every save builds
-  "add-doi": addCitation,
+  "add-doi": () => addCitation(),
   spelling: () => nextMisspelled(view) || flash("No misspelled words"),
   "other-language": () => (otherLanguage(view), view.focus()),
   "flip-line": () => flipLine(view),
@@ -892,6 +1152,12 @@ const menuActions: Record<string, () => unknown> = {
   log: () => (logEl.hidden = !logEl.hidden),
   problems: () => openLintPanel(view),
   "next-problem": () => nextDiagnostic(view),
+  "github-sync": () => onGithub("Syncing with GitHub…", uploading(github.sync)),
+  "github-publish": () => onGithub("Publishing to GitHub…", uploading(github.publish)),
+  "github-invite": () => onGithub("Inviting…", github.invite),
+  "github-view": () => onGithub("Opening GitHub…", (dir) => invoke<null>("github_open", { dir }), { gh: false }),
+  "github-clone": () => onGithub("Downloading from GitHub…", openFromGithub, { project: false }),
+  "github-account": () => onGithub("Connecting to GitHub…", github.account, { project: false }),
   definition: lspCommand("jumpToDefinition"),
   references: lspCommand("findReferences"),
   rename: lspEdit("rename"),
@@ -956,7 +1222,10 @@ getCurrentWindow().onCloseRequested(async (e) => {
   rememberSession();
   await syncDraft(); // nothing left to recover
 });
-getCurrentWindow().onDragDropEvent(({ payload }) => payload.type === "drop" && payload.paths[0] && openAny(payload.paths[0]));
+getCurrentWindow().onDragDropEvent(({ payload }) => {
+  if (payload.type !== "drop" || !payload.paths[0] || document.querySelector("dialog[open]")) return;
+  dropped(payload.paths).catch((e) => flash(`Couldn't use the dropped file: ${e instanceof Error ? e.message : e}`));
+});
 // Opened from Finder or the command line, before or while Midad runs.
 const takeOpened = async () => {
   const p = await invoke<string | null>("take_opened");

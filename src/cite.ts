@@ -34,24 +34,31 @@ function fields(body: string): string[] {
   return [...out, body.slice(from)].map((f) => f.trim()).filter(Boolean);
 }
 
-/** Add an entry from doi.org to a .bib file's text. An entry with the same DOI is reused. */
+const fieldOf = (entry: string, name: string) => fields(entry.slice(entry.indexOf(",") + 1)).find((f) => new RegExp(`^${name}\\s*=`, "i").test(f))?.replace(/^[^=]*=|[^\p{L}\p{N}]/gu, "").toLowerCase();
+// Zotero exports these too. A .bib file is shared with co-authors, and notes are private.
+const PRIVATE = /^(abstract|annote|annotation|file|keywords)$/i;
+
+/** Add a BibTeX entry to a .bib file's text. An entry with the same DOI (without one: title and year) is reused. */
 export function addEntry(bib: string, entry: string, doi: string): { text: string; key: string; added: boolean } {
-  const existing = bib.split(/^(?=\s*@)/m).find((e) =>
+  const keyOf = (e: string) => e.match(/@\w+\s*\{\s*([^,\s]+)/)?.[1];
+  const existing = bib.split(/^(?=\s*@)/m).find((e) => !doi ? !!keyOf(e) && fieldOf(e, "title") === fieldOf(entry, "title") && fieldOf(e, "year") === fieldOf(entry, "year") :
     e.match(/\bdoi\s*=\s*[{"]\s*(?:https?:\/\/(?:dx\.)?doi\.org\/)?([^}"\s]+)/i)?.[1].toLowerCase() === doi.toLowerCase());
-  const oldKey = existing?.match(/@\w+\s*\{\s*([^,\s]+)/)?.[1];
+  const oldKey = existing && keyOf(existing);
   if (oldKey) return { text: bib, key: oldKey, added: false };
 
   const m = entry.trim().match(/^@(\w+)\s*\{\s*([^,\s]+)\s*,([^]*)\}$/);
-  if (!m) throw new Error("doi.org sent something that isn't a BibTeX entry");
+  if (!m) throw new Error("this isn't a BibTeX entry");
   const list = fields(m[3].replace(/<\/?(?:i|b|em|sub|sup|scp|strong)>/g, "").replace(/&amp;/g, "&")).map((f) => {
     const [, name, value] = f.match(/^([\w-]+)\s*=\s*([^]*)$/) ?? [, "", ""];
+    if (PRIVATE.test(name!)) return "";
     // In these fields TeX would trip over a bare & or %.
     return /^(url|doi)$/i.test(name!) ? `${name!.toLowerCase()} = ${value}` : name && `${name} = ${value!.replace(/(?<!\\)[&%]/g, "\\$&")}`;
   }).filter(Boolean);
   let base = m[2];
-  if (!/^[\w:.-]+$/.test(base)) { // DataCite uses the DOI's address, which \cite can't always take
+  // DataCite uses the DOI's address, which \cite can't always take; Zotero turns Arabic names into "___".
+  if (!/^[\w:.-]*[A-Za-z][\w:.-]*$/.test(base)) {
     const get = (name: string) => m[3].match(new RegExp(`\\b${name}\\s*=\\s*\\{?([^},\\s]+)`, "i"))?.[1].replace(/[^\w]/g, "") ?? "";
-    base = get("author") + get("year") || "ref";
+    base = (get("author") || "ref") + get("year");
   }
   const taken = new Set([...bib.matchAll(/@\w+\s*\{\s*([^,\s]+)/g)].map((k) => k[1].toLowerCase()));
   let key = base;

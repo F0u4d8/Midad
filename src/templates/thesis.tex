@@ -1,0 +1,61 @@
+\documentclass[12pt,a4paper,oneside]{report}
+\usepackage[a4paper,left=3cm,right=2.5cm,top=2.5cm,bottom=2.5cm]{geometry}
+\usepackage{amsmath}
+\usepackage{graphicx}
+\usepackage{setspace}
+\usepackage[hidelinks]{hyperref}
+\onehalfspacing
+
+\begin{document}
+
+\begin{titlepage}
+  \centering
+  {\Large University\par}
+  {\large Faculty \\ Department\par}
+  \vfill
+  {\Huge\bfseries Title of the Thesis\par}
+  \vfill
+  {\Large Author\par}
+  \vspace{1cm}
+  A thesis submitted for the degree of Doctor of Philosophy\par
+  Supervisor: Name of the supervisor\par
+  \vfill
+  {\large \the\year\par}
+\end{titlepage}
+
+\pagenumbering{roman}
+
+\chapter*{Abstract}
+Summary of the thesis.
+
+\chapter*{Acknowledgements}
+Thanks.
+
+\tableofcontents
+\listoffigures
+\listoftables
+
+\cleardoublepage
+\pagenumbering{arabic}
+
+\chapter{Introduction}
+
+Text. In a long thesis, keep each chapter in its own file and add it with
+\verb|\input{chapters/introduction}|.
+
+\chapter{Related Work}
+
+\chapter{Method}
+
+\chapter{Results}
+
+\chapter{Conclusion}
+
+% Remove the % signs once you have added a citation (Edit > Add Citation).
+% \bibliographystyle{plain}
+% \bibliography{refs}
+
+\appendix
+\chapter{Additional Material}
+
+\end{document}

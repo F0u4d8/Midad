@@ -2,6 +2,7 @@
 import { GlobalWorkerOptions, getDocument, type PDFDocumentLoadingTask } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { EventBus, PDFFindController, PDFLinkService, PDFViewer } from "pdfjs-dist/legacy/web/pdf_viewer.mjs";
 import "pdfjs-dist/legacy/web/pdf_viewer.css";
+import type { FirstPage } from "./paper";
 import workerSrc from "pdfjs-dist/legacy/build/pdf.worker.min.mjs?url";
 
 GlobalWorkerOptions.workerSrc = workerSrc;
@@ -85,6 +86,34 @@ export async function drawPage(data: ArrayBuffer, canvas: HTMLCanvasElement) {
   Object.assign(canvas, { width: viewport.width, height: viewport.height });
   await page.render({ canvas, viewport }).promise;
   await task.destroy();
+}
+
+/** The first page's text and what the file says about itself, to recognise a paper. */
+export async function readFirstPage(data: ArrayBuffer): Promise<FirstPage> {
+  const task = getDocument({ data });
+  try {
+    const doc = await task.promise;
+    const { info, metadata } = await doc.getMetadata();
+    const lines: FirstPage["lines"] = [];
+    let open = false; // the last line goes on
+    for (const item of (await (await doc.getPage(1)).getTextContent()).items) {
+      if (!("str" in item)) continue;
+      const upright = Math.abs(item.transform[1]) < 0.1; // arXiv's stamp runs up the margin in big letters
+      const size = upright ? Math.round(item.height) : 0;
+      const last = lines[lines.length - 1];
+      if (open && last) {
+        last.text += item.str;
+        last.size = Math.max(last.size, size);
+      } else {
+        lines.push({ text: item.str, size });
+      }
+      open = !item.hasEOL;
+    }
+    const meta = (name: string) => String(metadata?.get(name) ?? "");
+    return { title: String((info as { Title?: string }).Title ?? ""), doi: (meta("prism:doi") || meta("dc:identifier")).replace(/^doi:\s*/i, ""), lines };
+  } finally {
+    await task.destroy();
+  }
 }
 
 /** View → Zoom In/Out PDF (factor) or Fit Width. */

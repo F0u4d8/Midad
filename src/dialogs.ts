@@ -29,3 +29,27 @@ export async function contextMenu(items: Item[], at?: { x: number; y: number }) 
   const menu = await Menu.new({ items: items.map((i) => ({ text: i.text.replace(/&/g, "&&"), enabled: i.enabled, action: () => void i.action() })) });
   await menu.popup(at && new LogicalPosition(at.x, at.y));
 }
+
+/** Choose one of a list; its index, or null if cancelled. */
+export function pick(title: string, items: { text: string; detail?: string }[], cancel = "Cancel"): Promise<number | null> {
+  const dialog = document.createElement("dialog");
+  dialog.className = "pick";
+  dialog.innerHTML = `<form method="dialog"><h3></h3><div></div><footer><button value=""></button></footer></form>`;
+  dialog.querySelector("h3")!.textContent = title;
+  dialog.querySelector("footer button")!.textContent = cancel;
+  dialog.querySelector("div")!.append(...items.map(({ text, detail }, i) => {
+    const b = document.createElement("button");
+    b.value = String(i);
+    b.dir = "auto";
+    b.textContent = text;
+    if (detail) b.append(Object.assign(document.createElement("small"), { textContent: detail }));
+    return b;
+  }));
+  document.body.append(dialog);
+  dialog.showModal();
+  return new Promise((done) =>
+    dialog.addEventListener("close", () => {
+      dialog.remove();
+      done(dialog.returnValue ? Number(dialog.returnValue) : null);
+    }));
+}

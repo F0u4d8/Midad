@@ -48,8 +48,14 @@ pub fn build(app: &AppHandle, plugins: &[Command]) -> tauri::Result<()> {
 
     let templates = SubmenuBuilder::new(app, "New from Template")
         .item(&i("template-article", "Article", None)?)
+        .item(&i("template-ieee", "IEEE Conference Paper", None)?)
+        .item(&i("template-lncs", "Springer LNCS Paper", None)?)
+        .item(&i("template-elsevier", "Elsevier Journal Article", None)?)
+        .item(&i("template-thesis", "Thesis", None)?)
+        .separator()
         .item(&i("template-arabic", "Arabic Article", None)?)
         .item(&i("template-mixed", "Arabic and English Article", None)?)
+        .item(&i("template-thesis-arabic", "Arabic and French Thesis", None)?)
         .build()?;
     let recent = Submenu::with_id(app, "recent", "Open Recent", true)?; // filled by set_recent
     let file = SubmenuBuilder::new(app, "File")
@@ -62,6 +68,8 @@ pub fn build(app: &AppHandle, plugins: &[Command]) -> tauri::Result<()> {
         .item(&i("save", "Save", Some("CmdOrCtrl+S"))?)
         .item(&i("save-as", "Save As…", Some("CmdOrCtrl+Shift+S"))?)
         .separator()
+        .item(&i("check", "Check Paper", None)?)
+        .item(&i("changes", "Show Changes for Reviewers…", None)?)
         .item(&i("export", "Export for Submission…", None)?)
         .item(&i("open-pdf", "Open PDF in Default App", None)?)
         .item(&i("reveal-pdf", "Show PDF in Finder", None)?)
@@ -84,7 +92,7 @@ pub fn build(app: &AppHandle, plugins: &[Command]) -> tauri::Result<()> {
         .item(&i("goto-line", "Go to Line…", Some("CmdOrCtrl+L"))?)
         .separator()
         .item(&i("comment", "Toggle Comment", Some("CmdOrCtrl+/"))?)
-        .item(&i("add-doi", "Add Citation from DOI…", Some("CmdOrCtrl+Shift+R"))?)
+        .item(&i("add-doi", "Add Citation…", Some("CmdOrCtrl+Shift+R"))?)
         .item(&i("spelling", "Next Misspelled Word", Some("CmdOrCtrl+;"))?)
         .separator()
         .item(&i("other-language", "Insert Arabic/English Text", Some("CmdOrCtrl+Shift+E"))?)
@@ -117,6 +125,17 @@ pub fn build(app: &AppHandle, plugins: &[Command]) -> tauri::Result<()> {
         .fullscreen()
         .build()?;
 
+    let github = SubmenuBuilder::new(app, "GitHub")
+        .item(&i("github-sync", "Sync", Some("CmdOrCtrl+Shift+P"))?)
+        .separator()
+        .item(&i("github-publish", "Publish to GitHub…", None)?)
+        .item(&i("github-invite", "Invite a Collaborator…", None)?)
+        .item(&i("github-view", "View on GitHub", None)?)
+        .separator()
+        .item(&i("github-clone", "Open from GitHub…", None)?)
+        .item(&i("github-account", "GitHub Account…", None)?)
+        .build()?;
+
     let mut plugin_menu = SubmenuBuilder::new(app, "Plugins");
     for c in plugins {
         plugin_menu = plugin_menu.item(&i(&format!("plugin:{}", c.name), &c.name, c.key.as_deref())?);
@@ -142,7 +161,7 @@ pub fn build(app: &AppHandle, plugins: &[Command]) -> tauri::Result<()> {
         .build()?;
 
     let menu = MenuBuilder::new(app)
-        .items(&[&app_menu, &file, &edit, &build, &view, &plugin_menu, &window, &help])
+        .items(&[&app_menu, &file, &edit, &build, &view, &github, &plugin_menu, &window, &help])
         .build()?;
     app.set_menu(menu)?;
     app.manage(Recent(recent));

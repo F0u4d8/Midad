@@ -52,6 +52,12 @@
       dialog small[hidden] { display: none; }
       dialog small:not([hidden]) { display: block; margin-inline-start: 20px; color: var(--muted); max-width: 360px; }
       dialog input[name=text] { display: block; width: 100%; box-sizing: border-box; margin-top: 4px; font: inherit; padding: 4px 6px; }
+      dialog .code { display: block; margin: 12px 0; font: 600 22px ui-monospace, Menlo, monospace; text-align: center; user-select: all; }
+      .pick { width: 560px; }
+      .pick form > div { max-height: 55vh; overflow: auto; }
+      .pick form > div button { display: block; width: 100%; padding: 7px 8px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; text-align: start; }
+      .pick form > div button:is(:hover, :focus-visible) { background: var(--hover); }
+      .pick small:not([hidden]) { margin: 2px 0 0; max-width: none; }
       dialog footer { display: flex; flex-direction: row-reverse; gap: 8px; margin-top: 14px; }
       dialog fieldset { border: 0; border-top: 1px solid var(--line); margin: 10px 0 0; padding: 8px 0 0; }
       .image img, .image canvas { display: block; max-width: 70vw; max-height: 70vh; margin: auto; background: #fff; }

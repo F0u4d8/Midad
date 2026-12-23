@@ -1,3 +1,6 @@
+mod changes;
+mod figures;
+mod github;
 mod lsp;
 mod mac;
 mod menu;
@@ -147,20 +150,28 @@ async fn extract(zip: &Path, tmp: &Path, parent: &Path, name: &str) -> Result<Pa
         [one] if one.path().is_dir() => one.path(),
         _ => tmp.to_path_buf(),
     };
-    let dest = (1..)
-        .map(|n| parent.join(if n == 1 { name.to_string() } else { format!("{name} {n}") }))
-        .find(|d| fs::symlink_metadata(d).is_err())
-        .unwrap();
+    let dest = free_name(parent, name);
     fs::rename(&from, &dest).map_err(|e| e.to_string())?;
     Ok(dest)
 }
 
+/// A path in `parent` that isn't taken: "paper", then "paper 2", ...
+fn free_name(parent: &Path, name: &str) -> PathBuf {
+    (1..)
+        .map(|n| parent.join(if n == 1 { name.to_string() } else { format!("{name} {n}") }))
+        .find(|d| fs::symlink_metadata(d).is_err())
+        .unwrap()
+}
+
 /// Links in a zip could point Midad at files outside the project, so they are dropped.
+/// So is a .git folder: its settings can make git run any program.
 fn drop_links(dir: &Path) -> std::io::Result<()> {
     for e in fs::read_dir(dir)?.flatten() {
         let kind = e.file_type()?;
         if kind.is_symlink() {
             fs::remove_file(e.path())?;
+        } else if e.file_name().eq_ignore_ascii_case(".git") {
+            if kind.is_dir() { fs::remove_dir_all(e.path())? } else { fs::remove_file(e.path())? }
         } else if kind.is_dir() {
             drop_links(&e.path())?;
         }
@@ -228,14 +239,62 @@ async fn fetch_bibtex(doi: String) -> Result<String, String> {
     if out.status.success() {
         return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
     }
-    Err(curl_error(out.status.code(), &String::from_utf8_lossy(&out.stderr)))
+    Err(curl_error("doi.org", out.status.code(), &String::from_utf8_lossy(&out.stderr)))
 }
 
-fn curl_error(code: Option<i32>, stderr: &str) -> String {
+/// Papers matching a title or author, as the service's own JSON. Crossref misses arXiv papers and
+/// OpenAlex doesn't match author names, so the frontend asks both.
+#[tauri::command]
+async fn search_papers(query: String, crossref: bool) -> Result<String, String> {
+    let (name, url, param) = match crossref {
+        true => ("Crossref", "https://api.crossref.org/works?rows=8&select=DOI,title,author,issued,container-title", "query.bibliographic"),
+        false => ("OpenAlex", "https://api.openalex.org/works?per-page=8&select=doi,display_name,publication_year,authorships,primary_location", "search"),
+    };
+    let out = Command::new("/usr/bin/curl")
+        .args(["-sSLfgG", "--proto", "=https", "--max-time", "20", "--max-filesize", "5000000", "--data-urlencode"])
+        .arg(format!("{param}={query}"))
+        .arg(url)
+        .output()
+        .await
+        .map_err(|e| e.to_string())?;
+    match out.status.success() {
+        true => Ok(String::from_utf8_lossy(&out.stdout).into_owned()),
+        false => Err(curl_error(name, out.status.code(), &String::from_utf8_lossy(&out.stderr))),
+    }
+}
+
+/// Items of the user's Zotero library matching a title, author or year, as Zotero's JSON with a
+/// BibTeX entry each. None if Zotero isn't running; "blocked" if its settings don't allow this.
+// ponytail: "My Library" only; ask /groups too if people want their group libraries.
+#[tauri::command]
+async fn search_zotero(query: String) -> Result<Option<String>, String> {
+    zotero(&query, 23119).await
+}
+
+async fn zotero(query: &str, port: u16) -> Result<Option<String>, String> {
+    let out = Command::new("/usr/bin/curl")
+        // It answers in milliseconds, but never answers a request that came while it was starting: ask again.
+        .args(["-sSfgG", "--noproxy", "*", "--proto", "=http", "--max-time", "4", "--retry", "1", "--data-urlencode"])
+        .arg(format!("q={query}"))
+        .arg(format!("http://127.0.0.1:{port}/api/users/0/items/top?limit=10&include=data,bibtex"))
+        .output()
+        .await
+        .map_err(|e| e.to_string())?;
+    match out.status.code() {
+        Some(0) => Ok(Some(String::from_utf8_lossy(&out.stdout).into_owned())),
+        Some(7) => Ok(None),
+        code => {
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            Err(if stderr.contains("error: 403") { "blocked".into() } else { curl_error("Zotero", code, &stderr) })
+        }
+    }
+}
+
+fn curl_error(site: &str, code: Option<i32>, stderr: &str) -> String {
     match code {
-        _ if stderr.contains("error: 404") => "doi.org doesn't know this DOI".into(), // exit code 22 or 56
+        _ if stderr.contains("error: 404") => format!("{site} doesn't know this DOI"), // exit code 22 or 56
         Some(6 | 7) => "no internet connection".into(),
-        Some(28) => "doi.org took too long to answer".into(),
+        Some(28) => format!("{site} took too long to answer"),
         _ => stderr.trim().into(),
     }
 }
@@ -386,7 +445,11 @@ pub fn run() {
             std::env::args_os().nth(1).and_then(|a| Path::new(&a).canonicalize().ok()).map(|p| p.to_string_lossy().into_owned()),
         )))
         .manage(lsp::Lsp::default())
+        .manage(github::Login::default())
         .setup(|app| {
+            if let Ok(d) = app.path().app_data_dir() {
+                let _ = github::DATA_DIR.set(d);
+            }
             // User plugins: ~/Library/Application Support/org.midad.app/{init.lua,plugins/}
             let dir = app.path().app_config_dir().ok();
             if let Some(d) = &dir {
@@ -413,6 +476,26 @@ pub fn run() {
             create_file,
             rename_path,
             fetch_bibtex,
+            search_papers,
+            search_zotero,
+            figures::paste_image,
+            figures::add_image,
+            changes::latexdiff_ready,
+            changes::latexdiff_install,
+            changes::paper_versions,
+            changes::build_changes,
+            github::github_ready,
+            github::github_install,
+            github::github_user,
+            github::github_login,
+            github::github_cancel_login,
+            github::github_logout,
+            github::github_preview,
+            github::github_publish,
+            github::github_sync,
+            github::github_invite,
+            github::github_clone,
+            github::github_open,
             mac::trash,
             mac::spell_check,
             mac::spell_guesses,
@@ -498,6 +581,8 @@ mod tests {
         fs::create_dir_all(dir.join("src/ورقة")).unwrap();
         fs::write(dir.join("src/ورقة/main.tex"), "x").unwrap();
         std::os::unix::fs::symlink("/etc/hosts", dir.join("src/ورقة/link.tex")).unwrap();
+        fs::create_dir_all(dir.join("src/ورقة/.git")).unwrap();
+        fs::write(dir.join("src/ورقة/.git/config"), "[core]\nfsmonitor = evil").unwrap();
         let zip = |from: &str, keep: bool, to: &str| {
             let mut c = std::process::Command::new("/usr/bin/ditto");
             c.args(["-c", "-k"]).args(keep.then_some("--keepParent")).arg(dir.join(from)).arg(dir.join(to));
@@ -509,6 +594,7 @@ mod tests {
         assert_eq!(unzip(nested.clone()).await.unwrap(), dir.join("paper").to_string_lossy());
         assert!(dir.join("paper/main.tex").is_file());
         assert!(fs::symlink_metadata(dir.join("paper/link.tex")).is_err());
+        assert!(!dir.join("paper/.git").exists());
         assert_eq!(unzip(nested).await.unwrap(), dir.join("paper 2").to_string_lossy());
         assert_eq!(unzip(flat).await.unwrap(), dir.join("flat").to_string_lossy());
         assert!(dir.join("flat/main.tex").is_file());
@@ -568,8 +654,24 @@ mod tests {
         assert!(open_project(at("")).unwrap().files.contains(&"B.tex".to_string()));
         assert_eq!(fs::read_to_string(at("chapters/a.tex")).unwrap(), "text");
         fs::remove_dir_all(&dir).unwrap();
-        assert!(curl_error(Some(56), "curl: (56) The requested URL returned error: 404").contains("doesn't know"));
+        assert!(curl_error("doi.org", Some(56), "curl: (56) The requested URL returned error: 404").contains("doesn't know"));
         assert_eq!(doi_url("10.1/a<b>(c);d"), "https://doi.org/10.1/a%3Cb%3E%28c%29%3Bd");
+    }
+
+    #[tokio::test]
+    async fn zotero_closed_or_blocked() {
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = server.local_addr().unwrap().port();
+        let answer = std::thread::spawn(move || {
+            let (mut s, _) = server.accept().unwrap();
+            let mut buf = [0; 4096];
+            let n = s.read(&mut buf).unwrap();
+            s.write_all(b"HTTP/1.0 403 Forbidden\r\n\r\nLocal API is not enabled").unwrap();
+            String::from_utf8_lossy(&buf[..n]).into_owned()
+        });
+        assert_eq!(zotero("a&b محمد", port).await, Err("blocked".into()));
+        assert!(answer.join().unwrap().starts_with("GET /api/users/0/items/top?limit=10&include=data,bibtex&q=a%26b"));
+        assert_eq!(zotero("x", port).await, Ok(None)); // nothing listens there any more
     }
 
     #[cfg(unix)]
