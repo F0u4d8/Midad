@@ -18,9 +18,9 @@ pub struct Builds(Mutex<Option<oneshot::Sender<()>>>);
 
 #[derive(Serialize)]
 pub struct Build {
-    ok: bool,
-    pdf: String,
-    log: String,
+    pub ok: bool,
+    pub pdf: String,
+    pub log: String,
     ms: u128,
 }
 
@@ -85,18 +85,18 @@ fn program(tex: &str) -> &'static str {
     }
 }
 
-struct Job<'a> {
-    tex: &'a Path,
-    out: &'a Path,
-    aux: &'a Path,
-    deps: Option<&'a Path>, // write the list of used files here
-    texlive: bool,
-    trusted: bool, // may run programs (\write18, latexmkrc)
+pub struct Job<'a> {
+    pub tex: &'a Path,
+    pub out: &'a Path,
+    pub aux: &'a Path,
+    pub deps: Option<&'a Path>, // write the list of used files here
+    pub texlive: bool,
+    pub trusted: bool, // may run programs (\write18, latexmkrc)
 }
 
 /// Compile. TeX errors are reported in the log but don't stop the PDF, like on Overleaf.
 /// Err("cancelled") once `cancelled` fires.
-async fn compile(job: Job<'_>, cache: &Path, cancelled: oneshot::Receiver<()>) -> Result<Build, String> {
+pub async fn compile(job: Job<'_>, cache: &Path, cancelled: oneshot::Receiver<()>) -> Result<Build, String> {
     let name = job.tex.file_name().ok_or("not a file")?;
     let pdf = job.out.join(name).with_extension("pdf");
     let mut c;
@@ -177,9 +177,12 @@ pub async fn build(path: String, texlive: bool, trusted: bool, app: tauri::AppHa
 #[derive(Serialize)]
 pub struct Export {
     ok: bool,
+    pdf: String,
     log: String,
     files: Vec<String>,   // copied, relative to the zip's top
-    outside: Vec<String>, // used, but outside the project folder: not copied
+    pub outside: Vec<String>, // used, but outside the project folder: not copied
+    #[serde(skip)]
+    pub main: PathBuf, // the copied main document
 }
 
 /// Copy exactly the files the document uses into a staging folder. `finish_export` zips it.
@@ -189,7 +192,7 @@ pub async fn prepare_export(path: String, project: Option<String>, texlive: bool
     export(Path::new(&path), project.as_deref().map(Path::new), texlive, trusted, &cache).await
 }
 
-async fn export(tex: &Path, project: Option<&Path>, texlive: bool, trusted: bool, cache: &Path) -> Result<Export, String> {
+pub async fn export(tex: &Path, project: Option<&Path>, texlive: bool, trusted: bool, cache: &Path) -> Result<Export, String> {
     let err = |e: std::io::Error| e.to_string();
     let work = cache.join("export"); // Midad's own folder, emptied each time
     if work.exists() {
@@ -237,7 +240,18 @@ async fn export(tex: &Path, project: Option<&Path>, texlive: bool, trusted: bool
         files.push(to.strip_prefix(&stage).unwrap().to_string_lossy().into_owned());
     }
     files.sort();
-    Ok(Export { ok: b.ok, log: b.log, files, outside })
+    let main = stage.join(tex.strip_prefix(base).map_err(|e| e.to_string())?);
+    Ok(Export { ok: b.ok, pdf: b.pdf, log: b.log, files, outside, main })
+}
+
+/// File -> Export as PDF: a copy of the built PDF where the user wants it.
+#[tauri::command]
+pub fn copy_pdf(from: String, to: String) -> Result<(), String> {
+    let same = fs::canonicalize(&to).is_ok_and(|t| fs::canonicalize(&from).is_ok_and(|f| f == t));
+    if same {
+        return Ok(()); // copying a file onto itself would empty it
+    }
+    fs::copy(&from, &to).map(|_| ()).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -291,6 +305,18 @@ mod tests {
         assert!(output_dir(&tex, &cache).unwrap().starts_with(&cache));
         fs::write(dir.join("main.synctex.gz"), "").unwrap(); // Midad's own output
         assert_eq!(output_dir(&tex, &cache).unwrap(), dir);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn exporting_a_pdf_onto_itself_keeps_it() {
+        let dir = std::env::temp_dir().join(format!("midad-copy-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let at = |f: &str| dir.join(f).to_string_lossy().into_owned();
+        fs::write(at("a.pdf"), "pdf").unwrap();
+        copy_pdf(at("a.pdf"), at("a.pdf")).unwrap();
+        copy_pdf(at("a.pdf"), at("b.pdf")).unwrap();
+        assert_eq!((fs::read(at("a.pdf")).unwrap(), fs::read(at("b.pdf")).unwrap()), (b"pdf".to_vec(), b"pdf".to_vec()));
         fs::remove_dir_all(&dir).unwrap();
     }
 

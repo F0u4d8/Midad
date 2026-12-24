@@ -12,7 +12,7 @@ import { webkit } from "playwright-core";
 
 const REPO = path.resolve(import.meta.dirname, "..");
 const TRIPLE = `${process.arch === "arm64" ? "aarch64" : "x86_64"}-apple-darwin`;
-const tool = (name) => path.join(REPO, `src-tauri/binaries/${name}-${TRIPLE}`);
+export const tool = (name) => path.join(REPO, `src-tauri/binaries/${name}-${TRIPLE}`);
 const TYPES = { ".html": "text/html", ".css": "text/css", ".js": "text/javascript", ".mjs": "text/javascript", ".svg": "image/svg+xml" };
 const stamp = (data) => createHash("md5").update(data).digest("hex");
 const isSource = (f) => /\.(tex|bib|sty|cls)$/.test(f);
@@ -77,6 +77,18 @@ export async function launch(t, files = {}, { tex = false, opened = null } = {})
     misspelled: ["sentense", "corecte", "كلمةة"],
     learned: [],
     bibtex: "", // what doi.org answers
+    github: { ready: true, user: "me", files: ["main.tex"], sync: [], calls: [] }, // sync: answers of github_sync, or functions giving one
+    zotero: null, // its answer (a list), null if closed, or "blocked"
+    crossref: null, // its answer to a search; null: no internet
+    records: [], // Crossref's records of known DOIs
+    arxiv: "<feed></feed>",
+    papers: [], // what OpenAlex finds
+    latexdiff: false,
+    pandoc: false,
+    words: [], // arguments of export_word
+    wordNotes: "", // its answer
+    versions: [],
+    changes: [], // arguments of build_changes
     exported: null, // result of prepare_export
     diskFull: false,
     slowRead: 0,
@@ -181,9 +193,81 @@ export async function launch(t, files = {}, { tex = false, opened = null } = {})
     spell_check: ({ words, langs }) => words.filter((w) => app.misspelled.includes(w) && !app.learned.includes(w) && (w === "كلمةة") === langs.includes("ar")),
     spell_guesses: ({ word }) => (word === "sentense" ? ["sentence"] : []),
     spell_learn: ({ word }) => app.learned.push(word),
-    fetch_bibtex() {
+    fetch_bibtex({ doi }) {
+      app.doi = doi;
       if (!app.bibtex) throw "doi.org doesn't know this DOI";
       return app.bibtex;
+    },
+    github_ready: () => app.github.ready,
+    github_install() {
+      if (app.github.offline) throw "no internet connection";
+      app.github.ready = true;
+    },
+    github_user: () => app.github.user,
+    github_login: () => new Promise((done, fail) => {
+      app.github.accept = () => (app.github.user = "me", done());
+      app.github.cancel = () => fail("cancelled");
+      app.fire("github-code", "ABCD-1234");
+    }),
+    github_cancel_login: () => app.github.cancel?.(),
+    github_logout: () => (app.github.user = null),
+    github_preview: () => app.github.files,
+    github_publish: (args) => (app.github.calls.push(args), `me/${args.name}`),
+    github_sync({ keep }) {
+      app.github.calls.push({ keep });
+      const r = app.github.sync.shift();
+      if (typeof r === "string") throw r;
+      return typeof r === "function" ? r() : r;
+    },
+    github_invite: ({ user }) => (app.github.calls.push({ user }), "me/p"),
+    github_clone({ repo, parent }) {
+      app.github.calls.push({ repo });
+      fs.cpSync(at("p"), path.join(parent, "cloned"), { recursive: true });
+      return path.join(parent, "cloned");
+    },
+    github_open: ({ dir: d }) => (app.github.calls.push({ open: d }), null),
+    search_zotero() {
+      if (app.zotero === "blocked") throw "blocked";
+      return app.zotero && JSON.stringify(app.zotero);
+    },
+    search_papers({ query, crossref }) {
+      if (crossref && app.crossref) return JSON.stringify({ message: { items: app.crossref } });
+      app.searched = query;
+      if (crossref) throw "no internet connection"; // one service down is fine
+      return JSON.stringify({ results: app.papers });
+    },
+    lookup_dois: ({ dois }) => ((app.lookedUp = dois), JSON.stringify({ message: { items: app.records } })),
+    lookup_arxiv: () => app.arxiv,
+    paste_image({ base64, ext }) {
+      fs.writeFileSync(at(`pasted.${ext}`), Buffer.from(base64, "base64"));
+      return at(`pasted.${ext}`);
+    },
+    add_image({ from, dir: d, stem }) { // naming has its own Rust test
+      fs.mkdirSync(d, { recursive: true });
+      fs.copyFileSync(from, path.join(d, `${stem}.png`));
+      return `${stem}.png`;
+    },
+    latexdiff_ready: () => app.latexdiff,
+    latexdiff_install() {
+      app.latexdiff = true;
+    },
+    pandoc_ready: () => app.pandoc,
+    pandoc_install() {
+      app.pandoc = true;
+    },
+    export_word(args) {
+      app.words.push(args);
+      return app.wordNotes;
+    },
+    copy_pdf: ({ from, to }) => fs.copyFileSync(from, to),
+    synctex_edit(args) { // the reader has its own Rust tests
+      app.synced = args;
+      return app.source;
+    },
+    paper_versions: () => app.versions,
+    build_changes(args) {
+      app.changes.push(args);
+      return { ok: true, same: false, log: "" };
     },
     prepare_export: () => app.exported,
     finish_export({ target }) {
@@ -215,7 +299,8 @@ export async function launch(t, files = {}, { tex = false, opened = null } = {})
       metadata: { currentWindow: { label: "main" }, currentWebview: { windowLabel: "main", label: "main" } },
       transformCallback: (fn) => ((callbacks[next] = fn), next++),
       unregisterCallback() {},
-      async invoke(name, args = {}) {
+      async invoke(name, args = {}, options) {
+        if (args instanceof Uint8Array) args = { base64: btoa(String.fromCharCode(...args)), ...options.headers }; // raw bytes
         if (name === "plugin:event|listen") {
           (listeners[args.event] ??= []).push(args.handler);
           return args.handler;
@@ -251,6 +336,14 @@ export async function launch(t, files = {}, { tex = false, opened = null } = {})
       return page.evaluate(() => window.contextItems.map((i) => i.text));
     },
     choose: (text) => page.evaluate((t) => window.choose(t), text),
+    /** Paste text, HTML and files ([{name, type, base64}]) into the editor. */
+    paste: ({ text = "", html = "", files = [] }) => page.evaluate(([text, html, files]) => {
+      const data = new DataTransfer();
+      if (text) data.setData("text/plain", text);
+      if (html) data.setData("text/html", html);
+      for (const f of files) data.items.add(new File([Uint8Array.from(atob(f.base64), (c) => c.charCodeAt(0))], f.name, { type: f.type }));
+      document.querySelector(".cm-content").dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+    }, [text, html, files]),
     /** Fill in the one-line question dialog. */
     async answer(text) {
       await page.fill("dialog[open] input[name=text]", text);

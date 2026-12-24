@@ -18,7 +18,7 @@
       #main { flex: 1; min-height: 0; display: flex; }
 
       #side { width: 200px; flex-shrink: 0; overflow: auto; padding: 6px 4px; box-sizing: border-box;
-               background: var(--side); border-right: 1px solid var(--line); user-select: none; }
+               background: var(--side); user-select: none; }
       #side h2 { display: flex; justify-content: space-between; margin: 4px 8px 6px; font-size: 11px; font-weight: 600; text-transform: uppercase;
                   letter-spacing: .04em; color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
       #files details { padding-inline-start: 10px; }
@@ -30,20 +30,32 @@
       #files > button { padding-inline-start: 8px; }
       #side button:hover { background: var(--hover); }
       #side h2 button { width: auto; padding: 0 6px; font-size: 14px; }
-      #outline:not(:empty) { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 4px; }
+      :is(#outline, #notes):not(:empty) { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 4px; }
       #outline button { padding-inline-start: calc(8px + var(--level) * 12px); }
       #files button.current { background: var(--hover); color: var(--accent); font-weight: 600; }
 
-      /* native resize grip (bottom-right corner) instead of a custom splitter */
-      #editor { width: 50%; min-width: 240px; max-width: 85%; resize: horizontal; overflow: hidden;
-                border-right: 1px solid var(--line); }
+      #editor { flex: 0 0 auto; width: 50%; min-width: 200px; overflow: hidden; }
+      /* The bars between the panels: 1px to see, 9px to grab. */
+      .split { flex: 0 0 1px; position: relative; z-index: 30; background: var(--line); cursor: col-resize; touch-action: none; }
+      .split::after { content: ""; position: absolute; inset: 0 -4px; }
+      .split:is(:hover, :focus-visible, .dragging)::after { background: var(--accent); opacity: .5; }
+      .split:focus { outline: none; }
+      #side[hidden] + .split, .no-preview #editor + .split { display: none; }
       #editor .cm-editor { height: 100%; }
       #editor .cm-scroller { font: var(--editor-size, 14px)/1.6 ui-monospace, Menlo, monospace; }
-      #preview { flex: 1; min-width: 0; position: relative; background: var(--pdf); }
+      #preview { flex: 1; min-width: 200px; position: relative; background: var(--pdf); }
       #pdf { position: absolute; inset: 0; overflow: auto; } /* pdf.js requires an absolute container */
       #pdf-find { position: absolute; z-index: 20; top: 8px; right: 16px; display: flex; gap: 4px; align-items: center;
                   padding: 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
       #pdf-find[hidden] { display: none; }
+      #notes button { padding-inline-start: 8px; }
+      .cm-note { background: rgba(255, 196, 0, .22); box-shadow: inset 3px 0 #f0b400; font-family: system-ui, sans-serif; }
+      .cm-note, .cm-note * { color: var(--fg) !important; }
+      .cm-tooltip.cm-formula { padding: 6px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg);
+                               max-width: 60vw; overflow: auto; }
+      .cm-formula[hidden] { display: none; }
+      .cm-formula.stale { opacity: .45; }
+      .cm-formula .katex-display { margin: 0; }
       .cm-misspelled { text-decoration: underline wavy #e5484d; text-decoration-skip-ink: none; text-underline-offset: 3px; }
       dialog { border: 1px solid var(--line); border-radius: 10px; padding: 16px 20px; background: var(--bg); color: var(--fg); min-width: 340px; }
       dialog::backdrop { background: rgba(0, 0, 0, .25); }
@@ -52,6 +64,13 @@
       dialog small[hidden] { display: none; }
       dialog small:not([hidden]) { display: block; margin-inline-start: 20px; color: var(--muted); max-width: 360px; }
       dialog input[name=text] { display: block; width: 100%; box-sizing: border-box; margin-top: 4px; font: inherit; padding: 4px 6px; }
+      dialog textarea { display: block; width: 560px; height: 260px; box-sizing: border-box; margin-top: 4px; font: inherit; padding: 6px; }
+      dialog .code { display: block; margin: 12px 0; font: 600 22px ui-monospace, Menlo, monospace; text-align: center; user-select: all; }
+      .pick { width: 560px; }
+      .pick form > div { max-height: 55vh; overflow: auto; }
+      .pick form > div button { display: block; width: 100%; padding: 7px 8px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; text-align: start; }
+      .pick form > div button:is(:hover, :focus-visible) { background: var(--hover); }
+      .pick small:not([hidden]) { margin: 2px 0 0; max-width: none; }
       dialog footer { display: flex; flex-direction: row-reverse; gap: 8px; margin-top: 14px; }
       dialog fieldset { border: 0; border-top: 1px solid var(--line); margin: 10px 0 0; padding: 8px 0 0; }
       .image img, .image canvas { display: block; max-width: 70vw; max-height: 70vh; margin: auto; background: #fff; }
@@ -59,7 +78,7 @@
                     background: rgba(255, 196, 0, .45); animation: sync-fade 1.5s ease-out forwards; }
       @keyframes sync-fade { 60% { opacity: 1; } 100% { opacity: 0; } }
       .no-preview #preview { display: none; }
-      .no-preview #editor { flex: 1; max-width: none; resize: none; border-right: 0; }
+      .no-preview #editor { flex: 1; }
       #log { flex-shrink: 0; max-height: 40%; box-sizing: border-box; margin: 0; overflow: auto;
              padding: 8px 10px; background: #1e1e1e; color: #ddd; font: 12px/1.5 ui-monospace, Menlo, monospace;
              white-space: pre-wrap; }
@@ -74,8 +93,11 @@
       <aside id="side" hidden>
         <nav id="files" aria-label="Files"></nav>
         <nav id="outline" aria-label="Outline"></nav>
+        <nav id="notes" aria-label="Notes"></nav>
       </aside>
+      <div class="split" role="separator" aria-orientation="vertical" aria-label="Sidebar width" tabindex="0" title="Drag to resize, double-click to reset"></div>
       <div id="editor"></div>
+      <div class="split" role="separator" aria-orientation="vertical" aria-label="Editor width" tabindex="0" title="Drag to resize, double-click to reset"></div>
       <div id="preview">
         <div id="pdf"><div class="pdfViewer"></div></div>
         <form id="pdf-find" role="search" hidden>
@@ -96,6 +118,8 @@
         <label><input name="autosave" type="checkbox" /> Save automatically</label>
         <small>When off, use ⌘S. Unsaved text is still kept if Midad closes unexpectedly.</small>
         <label><input name="reopen" type="checkbox" /> Reopen the last project at startup</label>
+        <label><input name="equations" type="checkbox" /> Show the equation while typing it</label>
+        <label>Your name, for notes to co-authors <input name="name" autocomplete="off" dir="auto" /></label>
         <fieldset>
           Check spelling in
           <label><input name="spell-en" type="checkbox" /> English</label>
@@ -109,6 +133,17 @@
           <small>Needed by minted. Turn it on only for projects you trust: they could run anything on your Mac.</small>
         </fieldset>
         <footer><button>Done</button></footer>
+      </form>
+    </dialog>
+    <dialog id="limits">
+      <form method="dialog">
+        <h3>Journal Limits</h3>
+        <label>Pages <input name="pages" type="number" min="1" /></label>
+        <label>Words in the whole paper <input name="words" type="number" min="1" /></label>
+        <label>Words in the abstract <input name="abstract" type="number" min="1" /></label>
+        <label><input name="blind" type="checkbox" /> Double-blind review: no author names</label>
+        <small>Leave a box empty if there is no limit. Check Paper compares the paper with these.</small>
+        <footer><button value="ok">Save</button><button value="" formnovalidate>Cancel</button></footer>
       </form>
     </dialog>
   </body>
