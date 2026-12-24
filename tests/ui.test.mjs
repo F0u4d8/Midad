@@ -490,6 +490,57 @@ describe("Midad UI", { concurrency: 4 }, () => {
     assert(fs.existsSync(app.at("out.zip")));
   });
 
+  test("exports to PDF and Word", async (t) => {
+    const app = await launch(t, { ...PROJECT, "good.tex": DOC }, { tex: true });
+    await app.open("good.tex");
+    app.picks.push(app.at("copy.pdf"));
+    await app.menu("export-pdf");
+    await app.shows("Exported copy.pdf");
+    assert.match(app.read("copy.pdf"), /^%PDF/);
+
+    await app.menu("export-word");
+    await until("asked before downloading", () => app.asked.at(-1) === "Set Up Word Export");
+    assert(!app.pandoc);
+    app.answers.push("Download");
+    app.picks.push(app.at("out.docx"));
+    await until("exported", async () => (await app.menu("export-word"), app.words.length === 1));
+    await app.shows("Exported out.docx");
+    assert.equal(app.words[0].path, app.at("good.tex"));
+    app.wordNotes = "Left out: a drawing";
+    app.picks.push(app.at("out.docx"));
+    await app.menu("export-word");
+    await app.shows("some things couldn't be converted");
+    assert.equal(await app.page.textContent("#log"), "Left out: a drawing");
+  });
+
+  test("double-click a word in the PDF selects it in the source", async (t) => {
+    const app = await launch(t, { "p/main.tex": DOC.replace("Hello", "\\input{part}"), "p/part.tex": "The cat sat, then the cat ran away.\n" }, { tex: true });
+    await openProject(app);
+    await app.shows("Built in");
+    app.source = { file: app.at("p/part.tex"), line: 1 };
+    let spot;
+    await until("text drawn", async () => !!(spot = await app.page.evaluate(() => {
+      const walk = document.createTreeWalker(document.querySelector("#pdf .textLayer") ?? document.createElement("p"), NodeFilter.SHOW_TEXT);
+      for (let n; (n = walk.nextNode()); ) {
+        const i = n.data.indexOf("cat ran");
+        if (i < 0) continue;
+        const r = document.createRange();
+        r.setStart(n, i);
+        r.setEnd(n, i + 3);
+        const b = r.getBoundingClientRect();
+        return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+      }
+      return null;
+    })));
+    await app.page.mouse.dblclick(spot.x, spot.y);
+    await app.shows("p/part.tex");
+    await until("the second cat is selected", () => app.page.evaluate(() => {
+      const s = getSelection();
+      const line = s.anchorNode?.parentElement?.closest(".cm-line");
+      return !!line && s.toString() === "cat" && s.getRangeAt(0).startOffset > 10;
+    }));
+  });
+
   test("pasted cells become a table, images become figures", async (t) => {
     const png = fs.readFileSync(new URL("../src-tauri/icons/32x32.png", import.meta.url));
     const app = await launch(t, { ...PROJECT, "My plot.png": png });

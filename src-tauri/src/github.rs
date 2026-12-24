@@ -45,16 +45,21 @@ pub fn github_ready() -> bool {
 
 #[tauri::command]
 pub async fn github_install() -> Res<()> {
-    install(&DATA_DIR.get().ok_or("Midad's data folder can't be found")?.join("gh")).await
+    install_gh(&DATA_DIR.get().ok_or("Midad's data folder can't be found")?.join("gh")).await
 }
 
-async fn install(dir: &Path) -> Res<()> {
+async fn install_gh(dir: &Path) -> Res<()> {
+    install(&format!("https://github.com/cli/cli/releases/download/v{GH_VERSION}/{}.zip", GH.0), GH.1, dir).await
+}
+
+/// Download a zip (see download) and unpack it as `dir`, replacing an older version.
+pub async fn install(url: &str, sha: &str, dir: &Path) -> Res<()> {
     let tmp = dir.with_extension("tmp"); // Midad's own folder, emptied each time
     let _ = fs::remove_dir_all(&tmp);
     fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
     let result = async {
-        let (zip, new) = (tmp.join("gh.zip"), tmp.join("new"));
-        download(&format!("https://github.com/cli/cli/releases/download/v{GH_VERSION}/{}.zip", GH.0), GH.1, &zip).await?;
+        let (zip, new) = (tmp.join("tool.zip"), tmp.join("new"));
+        download(url, sha, &zip).await?;
         run(Command::new("/usr/bin/ditto").args(["-x", "-k"]).arg(&zip).arg(&new)).await?;
         let _ = fs::remove_dir_all(dir); // an older version
         fs::rename(&new, dir).map_err(|e| e.to_string())
@@ -477,7 +482,7 @@ mod tests {
     async fn downloads_the_pinned_release() {
         let top = std::env::temp_dir().join(format!("midad-gh-real-{}", std::process::id()));
         let dir = top.join("gh");
-        install(&dir).await.unwrap();
+        install_gh(&dir).await.unwrap();
         let v = run(Command::new(dir.join(GH.0).join("bin/gh")).arg("--version")).await.unwrap();
         assert!(v.contains(GH_VERSION), "{v}");
         assert!(!top.join("gh.tmp").exists());

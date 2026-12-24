@@ -81,6 +81,9 @@ export async function launch(t, files = {}, { tex = false, opened = null } = {})
     zotero: null, // its answer (a list), null if closed, or "blocked"
     papers: [], // what OpenAlex finds
     latexdiff: false,
+    pandoc: false,
+    words: [], // arguments of export_word
+    wordNotes: "", // its answer
     versions: [],
     changes: [], // arguments of build_changes
     exported: null, // result of prepare_export
@@ -241,6 +244,19 @@ export async function launch(t, files = {}, { tex = false, opened = null } = {})
     latexdiff_ready: () => app.latexdiff,
     latexdiff_install() {
       app.latexdiff = true;
+    },
+    pandoc_ready: () => app.pandoc,
+    pandoc_install() {
+      app.pandoc = true;
+    },
+    export_word(args) {
+      app.words.push(args);
+      return app.wordNotes;
+    },
+    copy_pdf: ({ from, to }) => fs.copyFileSync(from, to),
+    synctex_edit(args) { // the reader has its own Rust tests
+      app.synced = args;
+      return app.source;
     },
     paper_versions: () => app.versions,
     build_changes(args) {

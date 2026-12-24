@@ -23,7 +23,7 @@ cd src-tauri && cargo test
 npm run tauri build    # Midad.app + .dmg in src-tauri/target/release/bundle/
 ```
 
-Every command is in the native menu bar (File, Edit, Build, View, Plugins). Shortcuts: `⌘⇧O` open a project folder (file tree + main document), `⌘O` open a file, `⌘S` save, `⌘B` build. Edits autosave after 1 s (you can turn that off in Settings, `⌘,`) and every save rebuilds the PDF (a running build is cancelled). If another program changed the file, Midad asks before overwriting it. Errors and warnings show as squiggles with gutter markers (`F8` next problem, `⌘⇧M` problem list). Click the status bar for the full build log. `⌘`-click in the PDF jumps to the source line; `⌘J` shows the cursor line in the PDF (SyncTeX).
+Every command is in the native menu bar (File, Edit, Build, View, Plugins). Shortcuts: `⌘⇧O` open a project folder (file tree + main document), `⌘O` open a file, `⌘S` save, `⌘B` build. Edits autosave after 1 s (you can turn that off in Settings, `⌘,`) and every save rebuilds the PDF (a running build is cancelled). If another program changed the file, Midad asks before overwriting it. Errors and warnings show as squiggles with gutter markers (`F8` next problem, `⌘⇧M` problem list). Click the status bar for the full build log. Double-click a word in the PDF to select it in the source (`⌘`-click goes to the line); `⌘J` shows the cursor line in the PDF (SyncTeX).
 
 Language features (texlab): completion for commands, environments, `\ref` labels and `\cite` keys; hover docs; undefined-reference warnings; `F12` go to definition, `Shift-F12` find references, `F2` rename a label or citation key across the project, `Shift-Alt-F` format (`.tex` files need `latexindent` installed; `.bib` works out of the box).
 
@@ -43,6 +43,7 @@ Midad reopens your last project where you left it (File → Open Recent has the 
 - **Check Paper** (File menu) lists what to fix before submitting: errors, undefined references, TODOs, figures and tables the text never mentions, labels used twice, and cited `.bib` entries with missing fields. Choose one to go there.
 - **Show Changes for Reviewers** (File menu) makes a PDF that marks added and removed text since an earlier version: a commit of the paper's Git repository (each Sync with GitHub makes one), or an older `.tex` file. It uses [latexdiff](https://ctan.org/pkg/latexdiff), which Midad offers to download (0.3 MB) if you don't have it.
 - **Export for Submission** (File menu) makes a zip with only the files the paper uses, plus the finished bibliography (`.bbl`), and shows the same list of problems first.
+- **Export as PDF** and **Export as Word** (File menu) save the paper where you choose. Word export uses [Pandoc](https://pandoc.org), which Midad offers to download (about 45 MB, checksum-verified) the first time. It keeps sections, equations (editable in Word), tables, figures, cross-references and citations, but uses Word's own layout rather than the journal's. Citations are written as (Author Year), and TikZ drawings are left out.
 
 ## GitHub
 

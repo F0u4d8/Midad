@@ -7,6 +7,7 @@ mod menu;
 mod plugins;
 mod synctex;
 mod tex;
+mod word;
 
 use serde::Serialize;
 use std::{
@@ -504,6 +505,10 @@ pub fn run() {
             tex::has_texlive,
             tex::prepare_export,
             tex::finish_export,
+            tex::copy_pdf,
+            word::pandoc_ready,
+            word::pandoc_install,
+            word::export_word,
             menu::set_recent,
             synctex_edit,
             synctex_view,

@@ -2,6 +2,7 @@
 import { GlobalWorkerOptions, getDocument, type PDFDocumentLoadingTask } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { EventBus, PDFFindController, PDFLinkService, PDFViewer } from "pdfjs-dist/legacy/web/pdf_viewer.mjs";
 import "pdfjs-dist/legacy/web/pdf_viewer.css";
+import type { Clicked } from "./locate";
 import type { FirstPage } from "./paper";
 import workerSrc from "pdfjs-dist/legacy/build/pdf.worker.min.mjs?url";
 
@@ -20,14 +21,40 @@ let current: PDFDocumentLoadingTask | null = null;
 /** A typeset line from SyncTeX: PDF points, origin at the page's top-left. */
 export type Spot = { page: number; x: number; y: number; w: number; h: number };
 
-let onSync: ((page: number, x: number, y: number) => void) | null = null;
+let onSync: ((page: number, x: number, y: number, clicked?: Clicked) => void) | null = null;
 export function onSyncClick(fn: typeof onSync) {
   onSync = fn;
 }
 
-// ⌘-click in the PDF -> source (inverse search).
-container.addEventListener("click", (e) => {
-  if (!e.metaKey || !onSync) return;
+/** The word a double-click selected, with the text around it on the page. */
+function clickedWord(): Clicked | undefined {
+  const s = getSelection();
+  const layer = s?.anchorNode?.parentElement?.closest(".textLayer");
+  if (!s?.rangeCount || !layer || !s.toString().trim()) return;
+  const range = s.getRangeAt(0);
+  const texts: Text[] = [];
+  const walk = document.createTreeWalker(layer, NodeFilter.SHOW_TEXT);
+  for (let n; (n = walk.nextNode()); ) texts.push(n as Text);
+  const i = texts.indexOf(range.startContainer as Text);
+  if (i < 0) return;
+  const word = s.toString().trim();
+  const node = texts[i].data;
+  const join = (t: Text[]) => t.map((x) => x.data).join(" ");
+  return {
+    word,
+    before: `${join(texts.slice(Math.max(0, i - 20), i))} ${node.slice(0, range.startOffset)}`,
+    after: `${node.slice(range.startOffset + word.length)} ${join(texts.slice(i + 1, i + 21))}`,
+  };
+}
+
+// Double-click a word, or ⌘-click, in the PDF -> source (inverse search).
+container.addEventListener("click", (e) => e.metaKey && syncAt(e));
+container.addEventListener("dblclick", (e) => {
+  const clicked = e.metaKey ? undefined : clickedWord();
+  if (clicked) syncAt(e, clicked);
+});
+function syncAt(e: MouseEvent, clicked?: Clicked) {
+  if (!onSync) return;
   const div = (e.target as Element).closest<HTMLElement>(".page");
   if (!div) return;
   e.preventDefault();
@@ -36,8 +63,8 @@ container.addEventListener("click", (e) => {
   const r = div.getBoundingClientRect();
   const [px, py] = pv.viewport.convertToPdfPoint(e.clientX - r.left - div.clientLeft, e.clientY - r.top - div.clientTop);
   const [x0, , , y1] = pv.pdfPage.view;
-  onSync(page, px - x0, y1 - py);
-});
+  onSync(page, px - x0, y1 - py, clicked);
+}
 
 const bar = document.querySelector<HTMLFormElement>("#pdf-find")!;
 const query = bar.querySelector("input")!;

@@ -26,6 +26,7 @@ import { explain, isFile, parseLog, undefinedKeys, type Problem } from "./diagno
 import { ask, contextMenu, pick, type Item } from "./dialogs";
 import * as github from "./github";
 import { figure, graphicxAt, imageStem, isImage, table } from "./insert";
+import { locate, type Clicked } from "./locate";
 import { outline } from "./outline";
 import type { Spot } from "./pdf";
 import type { LspDiagnostic } from "./lsp";
@@ -862,6 +863,59 @@ async function exportZip() {
   }
 }
 
+const exportName = (main: string, ext: string) =>
+  `${dirName(project?.dir ?? main)}/${project ? baseName(project.dir) : baseName(main).replace(/\.tex$/, "")}.${ext}`;
+
+/** File → Export as PDF: build the paper and save a copy of its PDF. */
+async function exportPdf() {
+  if (!root?.endsWith(".tex")) return flash("Open the paper you want to export first");
+  if (!(await save(true))) return;
+  const target = await saveDialog({ defaultPath: exportName(root, "pdf"), filters: [{ name: "PDF", extensions: ["pdf"] }] });
+  if (!target) return;
+  const pdf = await build(); // the one on screen may be older than the text
+  if (!pdf) return flash("Not exported: the PDF couldn't be built");
+  try {
+    await invoke("copy_pdf", { from: pdf, to: target });
+    flash(`Exported ${baseName(target)}`);
+    await invoke("show_pdf", { path: target, reveal: true });
+  } catch (e) {
+    flash(`Export failed: ${e}`);
+  }
+}
+
+let wording = false;
+/** File → Export as Word: text, equations, tables, figures and references, in Word's own layout. */
+async function exportWord() {
+  if (wording) return flash("Still exporting to Word…");
+  if (!root?.endsWith(".tex")) return flash("Open the paper you want to export first");
+  if (!(await save(true))) return;
+  const main = root;
+  wording = true;
+  const show = (text: string) => (pluginStatus.set("word", text), render());
+  try {
+    if (!(await invoke<boolean>("pandoc_ready"))) {
+      const choice = await message("Midad needs Pandoc, a free document converter, to make Word files. Download it now? It's about 45 MB, and only needed once.",
+        { title: "Set Up Word Export", buttons: { ok: "Download", cancel: "Cancel" } });
+      if (choice !== "Download") return;
+      show("Downloading Pandoc…");
+      await invoke("pandoc_install");
+    }
+    const target = await saveDialog({ defaultPath: exportName(main, "docx"), filters: [{ name: "Word", extensions: ["docx"] }] });
+    if (!target) return;
+    show("Exporting to Word…");
+    const notes = await invoke<string>("export_word", { path: main, project: project?.dir ?? null, target, ...engine() });
+    if (notes) logEl.textContent = notes;
+    flash(`Exported ${baseName(target)}${notes ? ", but some things couldn't be converted. Click here for the list" : ""}`);
+    await invoke("show_pdf", { path: target, reveal: true });
+  } catch (e) {
+    await message(`${e}`, { title: "Export as Word", kind: "error" });
+  } finally {
+    wording = false;
+    pluginStatus.delete("word");
+    render();
+  }
+}
+
 let githubBusy = false;
 /** Run one GitHub menu command at a time; its result shows in the status bar, a failure in a dialog. */
 async function onGithub(busy: string, run: (dir: string) => Promise<string | null>, needs: { project?: boolean; gh?: boolean } = {}) {
@@ -1002,13 +1056,16 @@ function goToLine(n: number) {
   view.focus();
 }
 
-/** ⌘-click in the PDF: open the source file at that line. */
-async function syncFromPdf(page: number, x: number, y: number) {
+/** Double-click or ⌘-click in the PDF: open the source file at that word or line. */
+async function syncFromPdf(page: number, x: number, y: number, clicked?: Clicked) {
   if (!pdfPath) return;
   const hit = await invoke<{ file: string; line: number } | null>("synctex_edit", { pdf: pdfPath, page, x, y });
   if (!hit) return;
   if (hit.file === path) goToLine(hit.line);
   else await openPath(hit.file, hit.line, false);
+  if (!clicked || path !== hit.file) return;
+  const word = locate(view.state.doc.toString(), hit.line, clicked);
+  if (word) view.dispatch({ selection: { anchor: word.from, head: word.to }, effects: EditorView.scrollIntoView(word.from, { y: "center" }) });
 }
 
 /** ⌘J: show the cursor's line in the PDF. */
@@ -1025,14 +1082,15 @@ async function syncToPdf() {
 }
 
 // Every save triggers a build; the Rust side kills any build still running.
-async function build() {
+/** Resolves to the PDF's path, or null if there is no new one. */
+async function build(): Promise<string | null> {
   const built = root;
-  if (!built?.endsWith(".tex")) return;
+  if (!built?.endsWith(".tex")) return null;
   buildMsg = "Building…";
   render();
   try {
     const b = await invoke<Build>("build", { path: built, ...engine() });
-    if (root !== built) return; // user switched documents mid-build
+    if (root !== built) return null; // user switched documents mid-build
     logEl.textContent = b.log;
     const problems = parseLog(b.log);
     buildProblems = problems.filter((p) => path && isFile(path, p.file));
@@ -1062,11 +1120,14 @@ async function build() {
       buildMsg = "Build failed: " + (explain(b.log) ?? b.log.split("\n").find((l) => /error/i.test(l)) ?? "see log");
     }
     emit("build", { ok: b.ok, ms: b.ms, pdf: b.pdf });
+    render();
+    return b.ok ? b.pdf : null;
   } catch (e) {
-    if (e === "cancelled") return; // a newer build owns the status now
+    if (e === "cancelled") return null; // a newer build owns the status now
     buildMsg = `Build failed: ${e}`;
   }
   render();
+  return null;
 }
 
 function flash(text: string) {
@@ -1128,6 +1189,8 @@ const menuActions: Record<string, () => unknown> = {
   "clear-recent": () => setRecent([]),
   settings: showSettings,
   export: exportZip,
+  "export-pdf": exportPdf,
+  "export-word": exportWord,
   check: checkNow,
   changes: showChanges,
   open: openFile,
