@@ -30,7 +30,7 @@
       #files > button { padding-inline-start: 8px; }
       #side button:hover { background: var(--hover); }
       #side h2 button { width: auto; padding: 0 6px; font-size: 14px; }
-      #outline:not(:empty) { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 4px; }
+      :is(#outline, #notes):not(:empty) { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 4px; }
       #outline button { padding-inline-start: calc(8px + var(--level) * 12px); }
       #files button.current { background: var(--hover); color: var(--accent); font-weight: 600; }
 
@@ -44,6 +44,14 @@
       #pdf-find { position: absolute; z-index: 20; top: 8px; right: 16px; display: flex; gap: 4px; align-items: center;
                   padding: 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
       #pdf-find[hidden] { display: none; }
+      #notes button { padding-inline-start: 8px; }
+      .cm-note { background: rgba(255, 196, 0, .22); box-shadow: inset 3px 0 #f0b400; font-family: system-ui, sans-serif; }
+      .cm-note, .cm-note * { color: var(--fg) !important; }
+      .cm-tooltip.cm-formula { padding: 6px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg);
+                               max-width: 60vw; overflow: auto; }
+      .cm-formula[hidden] { display: none; }
+      .cm-formula.stale { opacity: .45; }
+      .cm-formula .katex-display { margin: 0; }
       .cm-misspelled { text-decoration: underline wavy #e5484d; text-decoration-skip-ink: none; text-underline-offset: 3px; }
       dialog { border: 1px solid var(--line); border-radius: 10px; padding: 16px 20px; background: var(--bg); color: var(--fg); min-width: 340px; }
       dialog::backdrop { background: rgba(0, 0, 0, .25); }
@@ -52,6 +60,7 @@
       dialog small[hidden] { display: none; }
       dialog small:not([hidden]) { display: block; margin-inline-start: 20px; color: var(--muted); max-width: 360px; }
       dialog input[name=text] { display: block; width: 100%; box-sizing: border-box; margin-top: 4px; font: inherit; padding: 4px 6px; }
+      dialog textarea { display: block; width: 560px; height: 260px; box-sizing: border-box; margin-top: 4px; font: inherit; padding: 6px; }
       dialog .code { display: block; margin: 12px 0; font: 600 22px ui-monospace, Menlo, monospace; text-align: center; user-select: all; }
       .pick { width: 560px; }
       .pick form > div { max-height: 55vh; overflow: auto; }
@@ -80,6 +89,7 @@
       <aside id="side" hidden>
         <nav id="files" aria-label="Files"></nav>
         <nav id="outline" aria-label="Outline"></nav>
+        <nav id="notes" aria-label="Notes"></nav>
       </aside>
       <div id="editor"></div>
       <div id="preview">
@@ -102,6 +112,8 @@
         <label><input name="autosave" type="checkbox" /> Save automatically</label>
         <small>When off, use ⌘S. Unsaved text is still kept if Midad closes unexpectedly.</small>
         <label><input name="reopen" type="checkbox" /> Reopen the last project at startup</label>
+        <label><input name="equations" type="checkbox" /> Show the equation while typing it</label>
+        <label>Your name, for notes to co-authors <input name="name" autocomplete="off" dir="auto" /></label>
         <fieldset>
           Check spelling in
           <label><input name="spell-en" type="checkbox" /> English</label>
@@ -115,6 +127,17 @@
           <small>Needed by minted. Turn it on only for projects you trust: they could run anything on your Mac.</small>
         </fieldset>
         <footer><button>Done</button></footer>
+      </form>
+    </dialog>
+    <dialog id="limits">
+      <form method="dialog">
+        <h3>Journal Limits</h3>
+        <label>Pages <input name="pages" type="number" min="1" /></label>
+        <label>Words in the whole paper <input name="words" type="number" min="1" /></label>
+        <label>Words in the abstract <input name="abstract" type="number" min="1" /></label>
+        <label><input name="blind" type="checkbox" /> Double-blind review: no author names</label>
+        <small>Leave a box empty if there is no limit. Check Paper compares the paper with these.</small>
+        <footer><button value="ok">Save</button><button value="" formnovalidate>Cancel</button></footer>
       </form>
     </dialog>
   </body>

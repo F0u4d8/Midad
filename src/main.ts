@@ -21,12 +21,16 @@ import { stex } from "@codemirror/legacy-modes/mode/stex";
 import { oneDark } from "@codemirror/theme-one-dark";
 import { bidiLines, flipLine, otherLanguage } from "./bidi";
 import { addEntry, bibFiles, cleanDoi } from "./cite";
-import { checkPaper, type Issue, type Source } from "./check";
+import { checkPaper, citedIn, codeOf, type Issue, type Source } from "./check";
 import { explain, isFile, parseLog, undefinedKeys, type Problem } from "./diagnostics";
-import { ask, contextMenu, pick, type Item } from "./dialogs";
+import { ask, askLimits, contextMenu, pick, type Item } from "./dialogs";
+import { formulaPreview, setPreamble } from "./formula";
 import * as github from "./github";
 import { figure, graphicxAt, imageStem, isImage, table } from "./insert";
 import { locate, type Clicked } from "./locate";
+import { checkLimits, limitsEdit, parseLimits } from "./limits";
+import { noteLines } from "./note-lines";
+import { inVerbatim, noteLine, notesIn } from "./notes";
 import { outline } from "./outline";
 import type { Spot } from "./pdf";
 import type { LspDiagnostic } from "./lsp";
@@ -34,6 +38,8 @@ import { isInside, magicRoot, resolveFrom } from "./paths";
 import { emitPlugin, pluginSnippets, runPluginCommand, startPlugins } from "./plugins";
 import { doisOf, guessTitle, isAbout } from "./paper";
 import { fromCrossref, fromOpenAlex, fromZotero, merge, type Paper } from "./search";
+import * as refs from "./refs";
+import { addChange, parseReviews, pointsIn, quotable, responseTex } from "./respond";
 import { openSettings, settings, store, stored } from "./settings";
 import { checkSpelling, nextMisspelled, spelling } from "./spell";
 
@@ -64,6 +70,7 @@ const logEl = document.querySelector<HTMLElement>("#log")!;
 const sideEl = document.querySelector<HTMLElement>("#side")!;
 const filesEl = document.querySelector<HTMLElement>("#files")!;
 const outlineEl = document.querySelector<HTMLElement>("#outline")!;
+const notesEl = document.querySelector<HTMLElement>("#notes")!;
 
 // Follow macOS light/dark. Each new EditorState picks up the current theme.
 const darkMode = matchMedia("(prefers-color-scheme: dark)");
@@ -95,7 +102,9 @@ const extensions = [
   EditorView.lineWrapping,
   bidiLines, // Arabic lines flow RTL, LaTeX lines LTR
   pluginSnippets,
+  noteLines(() => void addNote()), // before spelling: both answer a right-click
   spelling,
+  formulaPreview,
   EditorView.domEventHandlers({ paste: (e) => pasteSpecial(e) }),
   EditorView.updateListener.of((u) => {
     if (u.docChanged || u.selectionSet) soon();
@@ -556,15 +565,33 @@ let outlined = ""; // what the sidebar shows
 let outlining = 0;
 /** Sections of the main document, below the files. */
 async function refreshOutline() {
+  const rootText = root?.endsWith(".tex") ? await readText(root) : null;
+  setPreamble(rootText ?? "");
   if (sideEl.hidden) return;
   const mine = ++outlining;
   const main = path && root?.endsWith(".tex") ? root : path; // an untitled document has only itself
-  const items = main?.endsWith(".tex") ? await outline(main, readText) : await outline("", async (p) => (p ? null : view.state.doc.toString()));
-  const now = JSON.stringify(items);
+  const notes: { text: string; detail: string; file: string; line: number }[] = [];
+  const read = (from: typeof readText) => async (file: string) => {
+    const text = await from(file);
+    for (const n of notesIn(text ?? "")) notes.push({ text: `${n.who}: ${n.text}`, detail: n.date, file, line: n.line });
+    return text;
+  };
+  const items = main?.endsWith(".tex") ? await outline(main, read(readText)) : await outline("", read(async (p) => (p ? null : view.state.doc.toString())));
+  const now = JSON.stringify([items, notes]);
   if (mine !== outlining || now === outlined) return;
   outlined = now;
   const title = document.createElement("h2");
   title.textContent = "Outline";
+  const notesTitle = document.createElement("h2");
+  notesTitle.textContent = `Notes (${notes.length})`;
+  notesEl.replaceChildren(...(notes.length ? [notesTitle] : []), ...notes.map((n) => {
+    const b = document.createElement("button");
+    b.textContent = n.text;
+    b.title = `${n.text}\n${n.detail}`;
+    b.dir = "auto";
+    b.onclick = () => (!n.file || n.file === path ? goToLine(n.line) : openPath(n.file, n.line, false));
+    return b;
+  }));
   outlineEl.replaceChildren(...(items.length ? [title] : []), ...items.map((h) => {
     const b = document.createElement("button");
     b.textContent = b.title = h.title;
@@ -747,7 +774,16 @@ async function cite(entry: string, doi: string, here: string) {
     (named.length ? "" : `. To print the references, put \\bibliographystyle{plain}\\bibliography{${baseName(bib).replace(/\.bib$/, "")}} before \\end{document}`));
 }
 
-type Export = { ok: boolean; log: string; files: string[]; outside: string[] };
+type Export = { ok: boolean; pdf?: string; log: string; files: string[]; outside: string[] };
+
+async function bibsOf(main: string, tex: Source[]): Promise<Source[]> {
+  const bibs: Source[] = [];
+  for (const file of new Set(tex.flatMap((s) => bibFiles(main, s.text)))) {
+    const text = await readText(file);
+    if (text !== null) bibs.push({ file, text });
+  }
+  return bibs;
+}
 
 /** Everything to fix before submitting, plus the files the paper uses (staged for the export). */
 async function inspect(main: string): Promise<{ files: string[]; issues: Issue[] }> {
@@ -758,41 +794,187 @@ async function inspect(main: string): Promise<{ files: string[]; issues: Issue[]
     if (text !== null) tex.push({ file, text });
     return text;
   });
-  const bibs: Source[] = [];
-  for (const file of new Set(tex.flatMap((s) => bibFiles(main, s.text)))) {
-    const text = await readText(file);
-    if (text !== null) bibs.push({ file, text });
-  }
+  const bibs = await bibsOf(main, tex);
+  const limits = parseLimits(tex[0]?.text ?? "");
+  const pages = limits.pages && r.ok && r.pdf ? await (await import("./pdf")).countPages(await invoke<ArrayBuffer>("read_bytes", { path: r.pdf })) : null;
   const issues = [
     ...(r.ok ? [] : [{ text: "The paper doesn't build" }]),
     ...parseLog(r.log).filter((p) => p.severity === "error").map((p) => ({ text: `${p.message} ${p.token ?? ""}`.trim(), file: resolveFrom(main, p.file), line: p.line })),
     ...[...new Set(undefinedKeys(r.log).map((u) => `Undefined: \\${u.kind}{${u.key}}`))].map((text) => ({ text })),
     ...r.outside.map((f) => ({ text: `Not included, because it is outside the project folder: ${f}` })),
+    ...checkLimits(limits, tex, pages),
     ...checkPaper(tex, bibs),
   ];
   return { files: r.files, issues };
 }
 const where = (i: Issue) => (i.file ? `${baseName(i.file)}:${i.line}` : "");
 
-/** File → Check Paper: a list of problems; choosing one goes there. */
+/** Review → Check Paper. */
 async function checkNow() {
   if (!root?.endsWith(".tex")) return flash("Open the paper you want to check first");
   if (!(await save(true))) return;
   flash("Checking the paper…");
   try {
-    const { issues } = await inspect(root);
-    if (!issues.length) return flash("No problems found");
-    flash(`${issues.length} thing${issues.length > 1 ? "s" : ""} to check`);
-    const i = await pick("Before you submit", issues.map((p) => ({ text: p.text, detail: where(p) })), "Done");
-    const { file, line } = i === null ? {} as Issue : issues[i];
-    if (file) await (file === path ? goToLine(line!) : openPath(file, line, false));
+    await showIssues("Before you submit", (await inspect(root)).issues);
   } catch (e) {
     flash(`Couldn't check the paper: ${e}`);
   }
 }
 
+/** A list of problems; choosing one goes there. */
+async function showIssues(title: string, issues: Issue[]) {
+  if (!issues.length) return flash("No problems found");
+  flash(`${issues.length} thing${issues.length > 1 ? "s" : ""} to check`);
+  const i = await pick(title, issues.map((p) => ({ text: p.text, detail: where(p) })), "Done");
+  const { file, line } = i === null ? {} as Issue : issues[i];
+  if (file) await (file === path ? goToLine(line!) : openPath(file, line, false));
+}
+
+const MAX_LOOKUPS = 60; // title searches per check; Crossref is a free public service
+let checkingRefs = false;
+/** Review → Check References Online: retractions, published preprints, missing DOIs, duplicates. */
+async function checkRefs() {
+  if (checkingRefs) return flash("Still checking the references…");
+  if (!root?.endsWith(".tex")) return flash("Open the paper first");
+  const main = root;
+  checkingRefs = true;
+  const show = (text: string) => (pluginStatus.set("refs", text), render());
+  try {
+    const tex: Source[] = [];
+    await outline(main, async (file) => {
+      const text = await readText(file);
+      if (text !== null) tex.push({ file, text });
+      return text;
+    });
+    const cited = citedIn(tex.map((s) => codeOf(s.text)).join("\n"));
+    const all = (await bibsOf(main, tex)).flatMap(refs.entriesOf).filter((e) => cited.has(e.key) || cited.has("*"));
+    if (!all.length) return flash("The paper cites nothing from a .bib file yet");
+    show(`Checking ${all.length} reference${all.length > 1 ? "s" : ""} online…`);
+    const issues = refs.duplicates(all);
+    const chunks = <T>(list: T[], n: number) => Array.from({ length: Math.ceil(list.length / n) }, (_, i) => list.slice(i * n, i * n + n));
+    for (const some of chunks(all.filter((e) => e.doi && !e.doi.includes(",")), 40)) { // Crossref separates DOIs with commas
+      const found = new Map(refs.works(await invoke<string>("lookup_dois", { dois: some.map((e) => e.doi) })).map((w) => [w.DOI.toLowerCase(), w]));
+      for (const e of some) {
+        const w = found.get(e.doi.toLowerCase());
+        if (w) issues.push(...refs.judge(e, w));
+      }
+    }
+    const preprints = all.filter((e) => e.arxiv && !e.doi);
+    const settled = new Set<refs.Entry>();
+    for (const some of chunks(preprints, 50)) {
+      const found = refs.arxivDois(await invoke<string>("lookup_arxiv", { ids: some.map((e) => e.arxiv) }));
+      for (const e of some) {
+        const doi = found.get(e.arxiv);
+        if (doi) (issues.push(refs.published(e, doi)), settled.add(e));
+      }
+    }
+    const unknown = all.filter((e) => refs.wantsDoi(e) && !settled.has(e));
+    for (const some of chunks(unknown.slice(0, MAX_LOOKUPS), 3)) {
+      await Promise.all(some.map(async (e) => {
+        const w = refs.sameWork(e, refs.works(await invoke<string>("search_papers", { query: `${e.title} ${e.author.split(/\s+and\s+/)[0]}`, crossref: true })));
+        if (w) issues.push(e.arxiv ? refs.published(e, w.DOI, w["container-title"]?.[0]) : refs.noDoi(e, w.DOI));
+      }));
+    }
+    if (unknown.length > MAX_LOOKUPS) issues.push({ text: `${unknown.length - MAX_LOOKUPS} more references have no DOI and weren't looked up. Add DOIs, then check again` });
+    pluginStatus.delete("refs");
+    await showIssues("References to check", issues);
+  } catch (e) {
+    flash(`Couldn't check the references: ${e}`);
+  } finally {
+    checkingRefs = false;
+    pluginStatus.delete("refs");
+    render();
+  }
+}
+
+/** Review → Add Note: a comment line above the cursor's line, for co-authors. */
+async function addNote() {
+  const here = path;
+  if (here && !here.endsWith(".tex")) return flash("Notes go in .tex files");
+  if (inVerbatim(view.state.doc.toString(), view.state.selection.main.head)) return flash("A note here would be printed. Put it above the verbatim text");
+  if (!settings.name) {
+    const name = await ask("Add Note", "Your name, so co-authors know who wrote it", "", "Next");
+    if (!name) return;
+    settings.name = name;
+    store("settings", settings);
+  }
+  const text = await ask("Add Note", "Only people who open the LaTeX see it, never the PDF", "", "Add");
+  if (!text || path !== here) return;
+  const line = view.state.doc.lineAt(view.state.selection.main.head);
+  const replying = notesIn(line.text).length > 0;
+  const note = noteLine(settings.name, new Date().toLocaleDateString("sv"), text); // sv: 2026-12-24, in local time
+  view.dispatch({ changes: replying ? { from: line.to, insert: `\n${note}` } : { from: line.from, insert: `${note}\n` }, userEvent: "input" });
+  view.focus();
+}
+
+/** Review → Journal Limits. */
+async function setLimits() {
+  if (!root?.endsWith(".tex")) return flash("Open the paper first");
+  if (path !== root) await openPath(root, undefined, false); // the limits are kept in the main document
+  if (path !== root) return;
+  const now = await askLimits(parseLimits(view.state.doc.toString()));
+  if (!now || path !== root) return;
+  view.dispatch({ changes: limitsEdit(view.state.doc.toString(), now), userEvent: "input" });
+  flash("Saved. Check Paper now compares the paper with these limits");
+}
+
+/** Review → Respond to Reviewers: a letter with an answer to fill in for each comment. */
+async function respond() {
+  if (!root?.endsWith(".tex")) return flash("Open the paper first");
+  const file = `${dirName(root)}/response.tex`;
+  if (await invoke("read_file", { path: file }).catch(() => null)) return openPath(file);
+  const text = await ask("Respond to Reviewers", "Paste the reviewers' comments", "", "Create Response", true);
+  const points = parseReviews(text ?? "");
+  if (!points.length) return;
+  try {
+    await invoke("create_file", { path: file }); // fails rather than replace a file
+    await invoke("write_file", { path: file, contents: responseTex(points), expected: null });
+    await refreshTree();
+    await openPath(file);
+    flash(`${points.length} comment${points.length > 1 ? "s" : ""} to answer. In the paper, select changed text and choose Review → Quote in Response`);
+  } catch (e) {
+    flash(`Couldn't create the response: ${e}`);
+  }
+}
+
+/** Review → Quote in Response: put the selected text under the answer to a comment, with where it is. */
+async function quoteInResponse() {
+  if (!root?.endsWith(".tex") || !path) return flash("Open the paper first");
+  const main = root, here = path;
+  if (baseName(here) === "response.tex") return flash("Select the changed text in the paper, not in the response");
+  const { from, to } = view.state.selection.main;
+  if (from === to) return flash("Select the changed text first");
+  const quote = quotable(view.state.sliceDoc(from, to));
+  if (!quote) return flash("Select whole sentences: this cuts a command or formula in half");
+  const line = view.state.doc.lineAt(from).number;
+  const file = `${dirName(main)}/response.tex`;
+  const read = () => invoke<{ text: string | null; stamp: string }>("read_file", { path: file }).catch(() => null);
+  const points = pointsIn((await read())?.text ?? "");
+  if (!points.length) return flash("Create the response first: Review → Respond to Reviewers");
+  const i = await pick("Which comment does this answer?", points.map((p) => ({ text: p.text.slice(0, 160), detail: p.id })));
+  if (i === null) return;
+  try {
+    // The heading may be in the file that includes this one, so mark the place and read the whole paper in order.
+    const mark = "\u0001";
+    const all = await outline(main, async (p) => {
+      const text = await readText(p);
+      return p !== here || text === null ? text : [...text.split("\n").slice(0, line - 1), `\\section{${mark}}`, ...text.split("\n").slice(line - 1)].join("\n");
+    });
+    const heading = all[all.findIndex((h) => h.title === mark) - 1];
+    const spot = pdfPath ? await invoke<Spot | null>("synctex_view", { pdf: pdfPath, file: here, line }).catch(() => null) : null;
+    const at = [heading && `“${heading.title}”`, spot && `page ${spot.page}`].filter(Boolean).join(", ") || "Changed text";
+    const now = await read(); // it may have changed while choosing
+    const text = now?.text ? addChange(now.text, points[i].id, quote, at) : null;
+    if (!now || !text) return flash(`${points[i].id} isn't in response.tex any more`);
+    await invoke("write_file", { path: file, contents: text, expected: now.stamp });
+    flash(`Added to ${points[i].id} in response.tex`);
+  } catch (e) {
+    flash(`Couldn't add it to the response: ${e}`);
+  }
+}
+
 let comparing = false;
-/** File → Show Changes for Reviewers: a PDF that marks what changed since an earlier version. */
+/** Review → Show Changes for Reviewers: a PDF that marks what changed since an earlier version. */
 async function showChanges() {
   if (comparing) return flash("Still comparing the last two versions…");
   if (!root?.endsWith(".tex")) return flash("Open the paper first");
@@ -1193,6 +1375,11 @@ const menuActions: Record<string, () => unknown> = {
   "export-word": exportWord,
   check: checkNow,
   changes: showChanges,
+  "check-refs": checkRefs,
+  note: addNote,
+  limits: setLimits,
+  respond,
+  quote: quoteInResponse,
   open: openFile,
   "open-folder": openFolder,
   save: () => save(true),

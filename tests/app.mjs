@@ -79,6 +79,9 @@ export async function launch(t, files = {}, { tex = false, opened = null } = {})
     bibtex: "", // what doi.org answers
     github: { ready: true, user: "me", files: ["main.tex"], sync: [], calls: [] }, // sync: answers of github_sync, or functions giving one
     zotero: null, // its answer (a list), null if closed, or "blocked"
+    crossref: null, // its answer to a search; null: no internet
+    records: [], // Crossref's records of known DOIs
+    arxiv: "<feed></feed>",
     papers: [], // what OpenAlex finds
     latexdiff: false,
     pandoc: false,
@@ -228,10 +231,13 @@ export async function launch(t, files = {}, { tex = false, opened = null } = {})
       return app.zotero && JSON.stringify(app.zotero);
     },
     search_papers({ query, crossref }) {
+      if (crossref && app.crossref) return JSON.stringify({ message: { items: app.crossref } });
       app.searched = query;
       if (crossref) throw "no internet connection"; // one service down is fine
       return JSON.stringify({ results: app.papers });
     },
+    lookup_dois: ({ dois }) => ((app.lookedUp = dois), JSON.stringify({ message: { items: app.records } })),
+    lookup_arxiv: () => app.arxiv,
     paste_image({ base64, ext }) {
       fs.writeFileSync(at(`pasted.${ext}`), Buffer.from(base64, "base64"));
       return at(`pasted.${ext}`);

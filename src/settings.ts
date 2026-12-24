@@ -2,12 +2,14 @@ export type Settings = {
   fontSize: number;
   autosave: boolean;
   reopen: boolean;
+  equations: boolean; // preview the formula being typed
+  name: string; // signs notes
   spell: string[]; // languages: "en", "fr", "ar"
   texlive: boolean;
   trusted: string[]; // projects that may run programs while building
 };
 
-const DEFAULTS: Settings = { fontSize: 14, autosave: true, reopen: true, spell: ["en", "fr", "ar"], texlive: false, trusted: [] };
+const DEFAULTS: Settings = { fontSize: 14, autosave: true, reopen: true, equations: true, name: "", spell: ["en", "fr", "ar"], texlive: false, trusted: [] };
 
 /** JSON kept in localStorage; `fallback` if missing or damaged. */
 export function stored<T>(key: string, fallback: T): T {
@@ -30,6 +32,8 @@ export function openSettings(project: string | null, hasTexlive: boolean, change
   field("fontSize").value = String(settings.fontSize);
   field("autosave").checked = settings.autosave;
   field("reopen").checked = settings.reopen;
+  field("equations").checked = settings.equations;
+  field("name").value = settings.name;
   field("texlive").checked = settings.texlive;
   field("texlive").disabled = !hasTexlive && !settings.texlive;
   for (const l of ["en", "fr", "ar"]) field(`spell-${l}`).checked = settings.spell.includes(l);
@@ -44,6 +48,8 @@ export function openSettings(project: string | null, hasTexlive: boolean, change
     if (size >= 8 && size <= 40) settings.fontSize = size;
     settings.autosave = field("autosave").checked;
     settings.reopen = field("reopen").checked;
+    settings.equations = field("equations").checked;
+    settings.name = field("name").value.trim();
     settings.texlive = field("texlive").checked;
     settings.spell = ["en", "fr", "ar"].filter((l) => field(`spell-${l}`).checked);
     if (project && settings.texlive) {

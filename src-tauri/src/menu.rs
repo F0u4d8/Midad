@@ -68,8 +68,6 @@ pub fn build(app: &AppHandle, plugins: &[Command]) -> tauri::Result<()> {
         .item(&i("save", "Save", Some("CmdOrCtrl+S"))?)
         .item(&i("save-as", "Save As…", Some("CmdOrCtrl+Shift+S"))?)
         .separator()
-        .item(&i("check", "Check Paper", None)?)
-        .item(&i("changes", "Show Changes for Reviewers…", None)?)
         .item(&i("export", "Export for Submission…", None)?)
         .separator()
         .item(&i("export-pdf", "Export as PDF…", None)?)
@@ -128,6 +126,18 @@ pub fn build(app: &AppHandle, plugins: &[Command]) -> tauri::Result<()> {
         .fullscreen()
         .build()?;
 
+    let review = SubmenuBuilder::new(app, "Review")
+        .item(&i("note", "Add Note…", Some("CmdOrCtrl+Alt+M"))?)
+        .separator()
+        .item(&i("check", "Check Paper", None)?)
+        .item(&i("check-refs", "Check References Online", None)?)
+        .item(&i("limits", "Journal Limits…", None)?)
+        .separator()
+        .item(&i("respond", "Respond to Reviewers…", None)?)
+        .item(&i("quote", "Quote in Response…", None)?)
+        .item(&i("changes", "Show Changes for Reviewers…", None)?)
+        .build()?;
+
     let github = SubmenuBuilder::new(app, "GitHub")
         .item(&i("github-sync", "Sync", Some("CmdOrCtrl+Shift+P"))?)
         .separator()
@@ -161,10 +171,12 @@ pub fn build(app: &AppHandle, plugins: &[Command]) -> tauri::Result<()> {
     let help = SubmenuBuilder::new(app, "Help")
         .item(&i("help-github", "Midad on GitHub", None)?)
         .item(&i("help-plugins", "Writing Plugins…", None)?)
+        .separator()
+        .item(&i("help-licences", "Open-Source Licences", None)?)
         .build()?;
 
     let menu = MenuBuilder::new(app)
-        .items(&[&app_menu, &file, &edit, &build, &view, &github, &plugin_menu, &window, &help])
+        .items(&[&app_menu, &file, &edit, &build, &review, &view, &github, &plugin_menu, &window, &help])
         .build()?;
     app.set_menu(menu)?;
     app.manage(Recent(recent));
@@ -196,6 +208,11 @@ pub fn on_event(app: &AppHandle, id: &str) {
         },
         "help-github" => drop(app.opener().open_url(GITHUB, None::<&str>)),
         "help-plugins" => drop(app.opener().open_url(PLUGIN_DOCS, None::<&str>)),
+        "help-licences" => {
+            if let Ok(f) = app.path().resolve("THIRD-PARTY-NOTICES.txt", tauri::path::BaseDirectory::Resource) {
+                let _ = app.opener().open_path(f.to_string_lossy(), None::<&str>);
+            }
+        }
         _ => {
             if let Some(name) = id.strip_prefix("plugin:") {
                 let _ = app.emit("plugin:command", name);

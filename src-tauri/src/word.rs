@@ -70,11 +70,24 @@ async fn convert(pandoc: &Path, tex: &Path, project: Option<&Path>, target: &Pat
     fs::write(&labels, aux).map_err(err)?;
     fs::write(&filter, include_str!("word.lua")).map_err(err)?;
 
+    let source: String = files.iter().filter(|f| is(f, "tex")).filter_map(|f| fs::read(f).ok()).map(|t| String::from_utf8_lossy(&t).into_owned() + "\n").collect();
+    // The journal's own style, if its .csl file is beside the paper; else the closest to the paper's.
+    let own = fs::read_dir(tex.parent().unwrap_or(Path::new("."))).ok().and_then(|d| d.flatten().map(|e| e.path()).find(|f| is(f, "csl")));
+    let style = own.or(match style(&source) {
+        Some(text) => {
+            let f = work.join("style.csl");
+            fs::write(&f, text).map_err(err)?;
+            Some(f)
+        }
+        None => None,
+    });
+
     let out = Command::new(pandoc)
         .args(["-f", "latex", "-t", "docx+native_numbering", "--number-sections"])
         .arg("--resource-path").arg(std::env::join_paths(dirs).map_err(|e| e.to_string())?)
         .arg("--lua-filter").arg(&filter)
         .arg("--citeproc") // after the filter, which names the reference list
+        .args(style.iter().flat_map(|f| [std::ffi::OsStr::new("--csl"), f.as_os_str()]))
         .arg("-o").arg(&docx)
         .arg(&paper.main)
         .current_dir(main_dir)
@@ -93,6 +106,37 @@ async fn convert(pandoc: &Path, tex: &Path, project: Option<&Path>, target: &Pat
     Ok(notes.join("\n"))
 }
 
+/// The citation style (CSL) closest to the paper's BibTeX or biblatex style; None: (Author Year), Pandoc's own.
+fn style(tex: &str) -> Option<String> {
+    let code: String = tex.lines().map(|l| l.split('%').next().unwrap_or("")).collect::<Vec<_>>().join("\n");
+    let after = |s: &str| code.split_once(s).map(|(_, rest)| rest);
+    let options = |package: &str| {
+        let before = code.split_once(&format!("{{{package}}}"))?.0;
+        Some(before.rsplit_once("\\usepackage").map_or("", |(_, o)| o).to_lowercase())
+    };
+    let name = match (after("\\bibliographystyle{"), options("biblatex")) {
+        (Some(rest), _) => rest.split('}').next()?.trim().to_lowercase(),
+        (_, Some(o)) => o.split("style=").nth(1).map_or("numeric", |s| s.split([',', ']']).next().unwrap_or("")).trim().to_string(),
+        _ => return None,
+    };
+    let numbers = options("natbib").is_some_and(|o| o.contains("numbers") || o.contains("super")) || code.contains("\\setcitestyle{numbers");
+    let is = |names: &[&str]| names.iter().any(|n| name.starts_with(n));
+    let ieee = include_str!("../csl/ieee.csl");
+    if is(&["apa"]) {
+        Some(include_str!("../csl/apa.csl").into())
+    } else if is(&["nature", "naturemag"]) {
+        Some(include_str!("../csl/nature.csl").into())
+    } else if is(&["ieee", "unsrt", "elsarticle-num", "vancouver", "phys"]) && (name != "unsrtnat" || numbers) || name.starts_with("numeric") && code.contains("sorting=none") {
+        Some(ieee.into()) // numbered in the order they are cited
+    } else if is(&["plain", "abbrv", "alpha", "acm", "siam", "splncs", "numeric", "amsplain"]) && (!name.ends_with("nat") || numbers) {
+        // Numbered in alphabetical order, as in the PDF.
+        let at = ieee.find("<bibliography").and_then(|b| ieee[b..].find('>').map(|e| b + e + 1))?;
+        Some(format!("{}<sort><key variable=\"author\"/><key variable=\"issued\"/><key variable=\"title\"/></sort>{}", &ieee[..at], &ieee[at..]))
+    } else {
+        None
+    }
+}
+
 fn walk(dir: &Path, files: &mut Vec<PathBuf>) {
     for e in fs::read_dir(dir).into_iter().flatten().flatten() {
         match e.path() {
@@ -106,6 +150,20 @@ fn walk(dir: &Path, files: &mut Vec<PathBuf>) {
 mod tests {
     use super::*;
     use crate::github::run;
+
+    #[test]
+    fn finds_the_citation_style() {
+        let kind = |tex: &str| style(tex).map(|s| (s.contains("<title>IEEE"), s.contains("<bibliography entry-spacing=\"0\" second-field-align=\"flush\"><sort>")));
+        assert_eq!(kind("\\bibliographystyle{IEEEtran}"), Some((true, false)));
+        assert_eq!(kind("% \\bibliographystyle{IEEEtran}\n\\bibliographystyle{plain}"), Some((true, true)));
+        assert_eq!(kind("\\bibliographystyle{plainnat}"), None);
+        assert_eq!(kind("\\usepackage[numbers]{natbib}\\bibliographystyle{plainnat}"), Some((true, true)));
+        assert_eq!(kind("\\usepackage[backend=biber,style=authoryear]{biblatex}"), None);
+        assert_eq!(kind("\\usepackage{biblatex}"), Some((true, true)));
+        assert_eq!(kind("\\usepackage[style=numeric-comp,sorting=none]{biblatex}"), Some((true, false)));
+        assert!(style("\\bibliographystyle{apalike}").unwrap().contains("American Psychological"));
+        assert_eq!(kind("no bibliography"), None);
+    }
 
     #[tokio::test]
     #[ignore = "downloads 46 MB; run after changing PANDOC or word.lua: cargo test -- --ignored"]
@@ -130,9 +188,9 @@ mod tests {
         let notes = convert(&pandoc, &p.join("main.tex"), Some(&p), &docx, false, false, &top.join("cache")).await.unwrap();
         assert_eq!(notes, "");
         let text = run(Command::new(&pandoc).args(["-f", "docx", "-t", "plain", "--wrap=none"]).arg(&docx)).await.unwrap().replace('\u{a0}', " ");
-        assert!(text.contains("See (Knuth 2020), Figure 1, Equation (2) and 2."), "{text:?}");
+        assert!(text.contains("See [1], Figure 1, Equation (2) and 2."), "{text:?}");
         assert!(text.lines().any(|l| l.trim_end().ends_with("(2)")), "{text:?}");
-        assert!(text.contains("References") && text.contains("Efficient Cats"), "{text:?}");
+        assert!(text.contains("References") && text.contains("Efficient cats"), "{text:?}");
         let list = run(Command::new("/usr/bin/unzip").arg("-Z1").arg(&docx)).await.unwrap();
         assert!(list.contains(".png"), "{list}");
         let xml = run(Command::new("/usr/bin/unzip").arg("-p").arg(&docx).arg("word/document.xml")).await.unwrap();

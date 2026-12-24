@@ -248,12 +248,30 @@ async fn fetch_bibtex(doi: String) -> Result<String, String> {
 #[tauri::command]
 async fn search_papers(query: String, crossref: bool) -> Result<String, String> {
     let (name, url, param) = match crossref {
-        true => ("Crossref", "https://api.crossref.org/works?rows=8&select=DOI,title,author,issued,container-title", "query.bibliographic"),
+        true => ("Crossref", "https://api.crossref.org/works?rows=8&select=DOI,title,author,issued,container-title,type", "query.bibliographic"),
         false => ("OpenAlex", "https://api.openalex.org/works?per-page=8&select=doi,display_name,publication_year,authorships,primary_location", "search"),
     };
+    ask(name, url, &format!("{param}={query}")).await
+}
+
+/// Crossref's records of these DOIs, with retractions (from Retraction Watch) and published versions.
+#[tauri::command]
+async fn lookup_dois(dois: Vec<String>) -> Result<String, String> {
+    let filter = dois.iter().map(|d| format!("doi:{d}")).collect::<Vec<_>>().join(",");
+    ask("Crossref", "https://api.crossref.org/works?rows=100&select=DOI,title,updated-by,relation", &format!("filter={filter}")).await
+}
+
+/// arXiv's records of these papers (an Atom feed); authors add the DOI once a paper is published.
+#[tauri::command]
+async fn lookup_arxiv(ids: Vec<String>) -> Result<String, String> {
+    ask("arXiv", "https://export.arxiv.org/api/query?max_results=100", &format!("id_list={}", ids.join(","))).await
+}
+
+/// GET `url` with one more parameter (`name=value`, encoded here).
+async fn ask(name: &str, url: &str, param: &str) -> Result<String, String> {
     let out = Command::new("/usr/bin/curl")
         .args(["-sSLfgG", "--proto", "=https", "--max-time", "20", "--max-filesize", "5000000", "--data-urlencode"])
-        .arg(format!("{param}={query}"))
+        .arg(param)
         .arg(url)
         .output()
         .await
@@ -479,6 +497,8 @@ pub fn run() {
             fetch_bibtex,
             search_papers,
             search_zotero,
+            lookup_dois,
+            lookup_arxiv,
             figures::paste_image,
             figures::add_image,
             changes::latexdiff_ready,

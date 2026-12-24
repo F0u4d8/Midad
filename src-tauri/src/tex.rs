@@ -177,6 +177,7 @@ pub async fn build(path: String, texlive: bool, trusted: bool, app: tauri::AppHa
 #[derive(Serialize)]
 pub struct Export {
     ok: bool,
+    pdf: String,
     log: String,
     files: Vec<String>,   // copied, relative to the zip's top
     pub outside: Vec<String>, // used, but outside the project folder: not copied
@@ -240,7 +241,7 @@ pub async fn export(tex: &Path, project: Option<&Path>, texlive: bool, trusted: 
     }
     files.sort();
     let main = stage.join(tex.strip_prefix(base).map_err(|e| e.to_string())?);
-    Ok(Export { ok: b.ok, log: b.log, files, outside, main })
+    Ok(Export { ok: b.ok, pdf: b.pdf, log: b.log, files, outside, main })
 }
 
 /// File -> Export as PDF: a copy of the built PDF where the user wants it.

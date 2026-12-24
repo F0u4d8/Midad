@@ -1,10 +1,12 @@
+import { notesIn } from "./notes.ts";
+
 export type Source = { file: string; text: string };
 export type Issue = { text: string; file?: string; line?: number };
 
 const blank = (s: string) => s.replace(/[^\n]/g, " ");
 /** The text without comments and verbatim parts; every offset stays the same. */
-const codeOf = (tex: string) =>
-  tex.replace(/\\begin\{(verbatim|lstlisting|minted|comment)\*?\}[^]*?\\end\{\1\*?\}/g, blank).replace(/(?<!\\)%.*/g, blank);
+export const blankVerbatim = (tex: string) => tex.replace(/\\begin\{(verbatim|lstlisting|minted|comment)\*?\}[^]*?\\end\{\1\*?\}/g, blank);
+export const codeOf = (tex: string) => blankVerbatim(tex).replace(/(?<!\\)%.*/g, blank);
 const split = (keys: string) => keys.split(",").map((k) => k.trim()).filter(Boolean);
 
 // What BibTeX's usual styles warn about; "a|b" means either.
@@ -19,6 +21,10 @@ const REQUIRED: Record<string, string[]> = {
   techreport: ["author", "title", "institution", "year|date"],
 };
 
+/** Keys in the \\cite commands of text without comments; "*" if \\nocite{*} takes them all. */
+export const citedIn = (code: string) =>
+  new Set([...code.matchAll(/\\[A-Za-z]*cite[A-Za-z]*\*?\s*(?:\[[^\]]*\]\s*)*\{([^{}]+)\}/g)].flatMap((m) => split(m[1])));
+
 /** What a reviewer would stumble over, in the paper's files (reading order) and its .bib files. */
 export function checkPaper(tex: Source[], bibs: Source[]): Issue[] {
   const issues: Issue[] = [];
@@ -31,6 +37,8 @@ export function checkPaper(tex: Source[], bibs: Source[]): Issue[] {
       if (m[0][0] === "%" || s.code[m.index] === "\\") add(s, m.index, `Left to do: ${m[0].replace(/^%+\s*/, "").slice(0, 80)}`);
     }
   }
+
+  for (const s of tex) for (const n of notesIn(s.text)) issues.push({ text: `Note from ${n.who}: ${n.text}`, file: s.file, line: n.line });
 
   const labels = new Set<string>();
   for (const s of code) {
@@ -50,12 +58,12 @@ export function checkPaper(tex: Source[], bibs: Source[]): Issue[] {
     }
   }
 
-  const cited = new Set([...all.matchAll(/\\[A-Za-z]*cite[A-Za-z]*\*?\s*(?:\[[^\]]*\]\s*)*\{([^{}]+)\}/g)].flatMap((m) => split(m[1])));
+  const cited = citedIn(all);
   for (const s of bibs) {
     for (const m of s.text.matchAll(/^[ \t]*@(\w+)\s*\{\s*([^,\s{}]+)\s*,/gm)) {
       const needed = REQUIRED[m[1].toLowerCase()];
       if (!needed || !(cited.has(m[2]) || cited.has("*"))) continue;
-      const names = fieldNames(s.text, m.index + m[0].length);
+      const names = fieldsOf(s.text, m.index + m[0].length);
       if (names.has("crossref") || names.has("xdata")) continue; // the rest is in another entry
       const missing = needed.filter((f) => !f.split("|").some((n) => names.has(n))).map((f) => f.split("|")[0]);
       if (missing.length) add(s, m.index + m[0].indexOf("@"), `The reference “${m[2]}” has no ${missing.join(", ")}`);
@@ -64,9 +72,9 @@ export function checkPaper(tex: Source[], bibs: Source[]): Issue[] {
   return issues;
 }
 
-/** Names of the filled-in fields of the .bib entry whose fields start at `from`. */
-function fieldNames(bib: string, from: number): Set<string> {
-  const names = new Set<string>();
+/** The filled-in fields (name -> value with its braces) of the .bib entry whose fields start at `from`. */
+export function fieldsOf(bib: string, from: number): Map<string, string> {
+  const names = new Map<string, string>();
   let depth = 1, quoted = false, start = from;
   for (let i = from; i < bib.length && depth > 0; i++) {
     const c = bib[i];
@@ -75,7 +83,7 @@ function fieldNames(bib: string, from: number): Set<string> {
     else if (c === '"' && depth === 1) quoted = !quoted;
     if (depth === 0 || (c === "," && depth === 1 && !quoted)) {
       const m = bib.slice(start, i).match(/^\s*([\w-]+)\s*=\s*([^]*)$/);
-      if (m && /[^\s{}"]/.test(m[2])) names.add(m[1].toLowerCase());
+      if (m && /[^\s{}"]/.test(m[2])) names.set(m[1].toLowerCase(), m[2].trim());
       start = i + 1;
     }
   }

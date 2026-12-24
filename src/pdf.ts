@@ -115,6 +115,13 @@ export async function drawPage(data: ArrayBuffer, canvas: HTMLCanvasElement) {
   await task.destroy();
 }
 
+export async function countPages(data: ArrayBuffer): Promise<number> {
+  const task = getDocument({ data });
+  const { numPages } = await task.promise;
+  await task.destroy();
+  return numPages;
+}
+
 /** The first page's text and what the file says about itself, to recognise a paper. */
 export async function readFirstPage(data: ArrayBuffer): Promise<FirstPage> {
   const task = getDocument({ data });

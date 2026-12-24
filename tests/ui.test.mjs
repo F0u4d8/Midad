@@ -591,6 +591,102 @@ describe("Midad UI", { concurrency: 4 }, () => {
     await until("cursor on line 2", async () => (await app.page.textContent(".cm-activeLine")) === "% TODO: more");
   });
 
+  test("notes: add, list, reply and resolve; never in the PDF", async (t) => {
+    const app = await launch(t, PROJECT);
+    await openProject(app);
+    await app.cursorIn("section");
+    await app.menu("note");
+    await app.answer("Fouad");
+    await until("asks for the text", async () => (await app.page.textContent("dialog[open] label")).includes("Only people"));
+    await app.answer("Is this clear?");
+    await until("note above the line", async () => /\n%% NOTE \(Fouad, \d{4}-\d\d-\d\d\): Is this clear\?\n\\section/.test(await app.text()) || (await app.text()));
+    await app.page.waitForSelector('#notes button:has-text("Fouad: Is this clear?")');
+    await app.page.click(".cm-note", { button: "right" });
+    await app.contextMenu();
+    await app.choose("Reply…");
+    await app.answer("Yes");
+    await until("two notes", async () => (await app.page.$$(".cm-note")).length === 2);
+    await app.page.click(".cm-note", { button: "right" });
+    await app.contextMenu();
+    await app.choose("Resolve (remove the note)");
+    await until("one left", async () => /^[^]*\}\n%% NOTE \(Fouad, [\d-]+\): Yes\n\\section/.test(await app.text()) || (await app.text()));
+  });
+
+  test("the equation shows while typing", async (t) => {
+    const app = await launch(t, { "p/main.tex": DOC.replace("\n", "\n\\newcommand{\\R}{\\mathbb{R}}\n").replace("Hello", "\\input{part}"), "p/part.tex": "% !TEX root = main.tex\nText.\n" }, {});
+    await openProject(app);
+    await app.click("part.tex");
+    await app.shows("p/part.tex");
+    await wait(600); // the main document's commands are read when typing pauses
+    await app.typeAtEnd("so $x \\in \\R");
+    await until("formula", async () => /ℝ|R/.test(await app.page.textContent(".cm-formula .katex-html").catch(() => "")));
+    assert.equal(await app.page.$(".cm-formula .katex-error"), null);
+    await app.type(" + \\frac{");
+    await until("kept while incomplete", async () => !!(await app.page.$(".cm-formula.stale .katex")) || !!(await app.page.$(".cm-formula .mfrac")));
+    await app.page.keyboard.press("Meta+ArrowUp");
+    await until("gone outside math", async () => !(await app.page.$(".cm-formula")));
+  });
+
+  test("journal limits are kept in the paper and checked", async (t) => {
+    const app = await launch(t, PROJECT);
+    await openProject(app);
+    await app.click("chapters/one.tex");
+    await app.shows("p/chapters/one.tex");
+    await app.menu("limits");
+    await app.page.waitForSelector("#limits[open]");
+    await app.page.fill("#limits [name=words]", "1");
+    await app.page.click('#limits button[value="ok"]');
+    await until("written", async () => (await app.text()).startsWith("% !MIDAD words=1\n\\documentclass") || (await app.text()));
+    app.exported = { ok: true, log: "", files: [], outside: [] };
+    await app.menu("check");
+    await app.page.waitForSelector('dialog.pick button:has-text("the limit is 1")');
+  });
+
+  test("references: retracted, published, without a DOI, twice", async (t) => {
+    const app = await launch(t, { ...PROJECT, "p/main.tex": PROJECT["p/main.tex"].replace("\\end{doc", "\\cite{a,b,c}\\bibliography{refs}\n\\end{doc"),
+      "p/refs.bib": "@article{a, title={A Retracted Study}, doi={10.1000/A}}\n@article{b, title={A Preprint of Something}, eprint={1207.7214}, archivePrefix={arXiv}}\n@article{c, title={A Long Study of Cats}, author={Doe, Jane}}\n@article{uncited, title={Not cited at all}, doi={10.1000/no}}\n" });
+    await openProject(app);
+    app.records = [{ DOI: "10.1000/a", "updated-by": [{ type: "retraction" }] }];
+    app.arxiv = "<entry><id>http://arxiv.org/abs/1207.7214v2</id><arxiv:doi>10.1000/pub</arxiv:doi></entry>";
+    app.crossref = [{ DOI: "10.1000/cat", title: ["A long study of cats"], author: [{ family: "Doe" }] }];
+    await app.menu("check-refs");
+    await app.page.waitForSelector("dialog.pick");
+    const list = await app.page.$$eval("dialog.pick div button", (b) => b.map((x) => x.textContent));
+    assert.equal(list.length, 3, list.join("\n"));
+    assert.match(list.join("\n"), /“a” was retracted[^]*“b” is a preprint[^]*10\.1000\/pub[^]*“c” has no DOI. It seems to be 10\.1000\/cat/);
+    assert.deepEqual(app.lookedUp, ["10.1000/A"]);
+    await app.page.click('dialog.pick button:has-text("retracted")');
+    await app.shows("p/refs.bib");
+  });
+
+  test("response to reviewers, with quotes from the paper", async (t) => {
+    const app = await launch(t, { ...PROJECT, "p/chapters/one.tex": "% !TEX root = ../main.tex\nWe use ten cats.\n" }, { tex: true });
+    await openProject(app);
+    await app.shows("Built in");
+    app.source = null;
+    await app.menu("quote");
+    await app.shows("Select the changed text first");
+    await app.menu("respond");
+    await app.page.fill("dialog[open] textarea", "Reviewer 1\n1. How many cats? 100%?\n2. Typos.\n\nReviewer 2\nفكرة جيدة");
+    await app.page.click('dialog[open] button[value="ok"]');
+    await app.shows("p/response.tex");
+    await app.shows("Built in");
+    assert.doesNotMatch(await app.status(), /error|Undefined/);
+    assert.match(app.read("p/response.tex"), /begin\{point\}\{R1\.1\}\nHow many cats\? 100\\%\?/);
+
+    await app.click("main.tex");
+    await app.shows("p/main.tex");
+    await app.click("chapters/one.tex");
+    await app.shows("p/chapters/one.tex");
+    await app.cursorIn("ten cats");
+    await app.page.keyboard.press("Meta+ArrowLeft");
+    await app.page.keyboard.press("Meta+Shift+ArrowRight");
+    await app.menu("quote");
+    await app.page.click('dialog.pick button:has-text("How many cats")');
+    await app.shows("Added to R1.1 in response.tex");
+    assert.match(app.read("p/response.tex"), /\\begin\{change\}\{“A”.*\}\nWe use ten cats\.\n\\end\{change\}\n\n\\begin\{point\}\{R1\.2\}/);
+  });
+
   test("Show Changes: asks for a version, then for a file", async (t) => {
     const app = await launch(t, PROJECT);
     await openProject(app);
