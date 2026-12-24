@@ -386,7 +386,8 @@ describe("Midad UI", { concurrency: 4 }, () => {
     assert.equal(app.read("p/parts/two.tex"), "two");
     assert(!fs.existsSync(app.at("p/chapters")));
     await app.type("more ");
-    await until("saves under the new name", () => app.read("p/parts/two.tex").includes("more"));
+    await until("saves under the new name", async () => app.read("p/parts/two.tex").includes("more") ||
+      { disk: app.read("p/parts/two.tex"), editor: await app.text(), status: await app.status(), asked: app.asked });
 
     await app.page.click(item("parts/two.tex"), { button: "right" });
     await app.contextMenu();
