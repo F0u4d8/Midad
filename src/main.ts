@@ -41,6 +41,7 @@ import { fromCrossref, fromOpenAlex, fromZotero, merge, type Paper } from "./sea
 import * as refs from "./refs";
 import { addChange, parseReviews, pointsIn, quotable, responseTex } from "./respond";
 import { openSettings, settings, store, stored } from "./settings";
+import "./split";
 import { checkSpelling, nextMisspelled, spelling } from "./spell";
 
 // "./templates/thesis.tex" -> text; File → New from Template opens it with the id "template-thesis".

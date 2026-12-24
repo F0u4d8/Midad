@@ -1,6 +1,7 @@
 // Run: npm run build && npm run test:ui   (macOS; needs `npx playwright-core install webkit` once)
 import assert from "node:assert";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
+import { promisify } from "node:util";
 import fs from "node:fs";
 import { after, before, describe, test } from "node:test";
 import { launch, start, stop, tool, until } from "./app.mjs";
@@ -234,6 +235,39 @@ describe("Midad UI", { concurrency: 4 }, () => {
     assert.doesNotMatch(await app.page.textContent("#log"), /Font shape .* undefined/);
   }, { timeout: 900_000 });
 
+  test("dragging the bars resizes the panels and the PDF", async (t) => {
+    const app = await launch(t, { "p/main.tex": DOC }, { tex: true });
+    await openProject(app);
+    await app.shows("Built in");
+    const width = (s) => app.page.$eval(s, (e) => e.getBoundingClientRect().width);
+    const drag = async (label, by) => {
+      const b = await (await app.page.$(`.split[aria-label="${label}"]`)).boundingBox();
+      await app.page.mouse.move(b.x, 300);
+      await app.page.mouse.down();
+      await app.page.mouse.move(b.x + by / 2, 300);
+      await app.page.mouse.move(b.x + by, 300);
+      await app.page.mouse.up();
+    };
+    await until("page drawn", async () => !!(await app.page.$("#pdf .page canvas")));
+    const [editor, page] = [await width("#editor"), await width("#pdf .page")];
+    await drag("Editor width", -250);
+    assert(Math.abs((await width("#editor")) - editor + 250) < 3);
+    await until("bigger page", async () => (await width("#pdf .page")) > page + 200 || (await width("#pdf .page")));
+    const side = await width("#side");
+    await drag("Sidebar width", 60);
+    assert(Math.abs((await width("#side")) - side - 60) < 3);
+    await drag("Editor width", 2000);
+    assert((await width("#preview")) >= 199, "the PDF never disappears");
+    await drag("Editor width", -300);
+    const kept = await width("#editor");
+    await app.restart();
+    assert(Math.abs((await width("#editor")) - kept) < 3);
+    await app.page.dblclick('.split[aria-label="Editor width"]', { position: { x: 0, y: 300 } });
+    await until("reset", async () => Math.abs((await width("#editor")) - 600) < 3 || (await width("#editor")));
+    await app.menu("preview");
+    await until("editor fills the window", async () => (await width("#editor")) > 850);
+  });
+
   test("math stays left to right in Arabic lines", async (t) => {
     const app = await launch(t, { "ar.tex": "نص عربي مع معادلة $E = mc^2$ في السطر\n" });
     await app.open("ar.tex");
@@ -439,7 +473,7 @@ describe("Midad UI", { concurrency: 4 }, () => {
 
   test("cites from Zotero and from dropped PDFs", async (t) => {
     const app = await launch(t, { ...PROJECT, "paper.tex": "\\documentclass{article}\\title{A Long Study of Efficient Cats}\\author{J. Doe}\\begin{document}\\maketitle\nSee 10.1234/cited and 10.1234/own here.\n\\end{document}", "figure.png": "x" });
-    execFileSync(tool("tectonic"), ["--chatter", "minimal", app.at("paper.tex")], { stdio: "ignore" });
+    await promisify(execFile)(tool("tectonic"), ["--chatter", "minimal", app.at("paper.tex")]);
     await openProject(app);
     app.zotero = [{ meta: { parsedDate: "1984" }, data: { title: "The TeXbook", creators: [{ firstName: "Donald", lastName: "Knuth" }] },
       bibtex: "\n@book{knuth_texbook_1984,\n\ttitle = {The {TeXbook}},\n\tannote = {private},\n\tyear = {1984},\n}\n" }];

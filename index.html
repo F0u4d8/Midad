@@ -18,7 +18,7 @@
       #main { flex: 1; min-height: 0; display: flex; }
 
       #side { width: 200px; flex-shrink: 0; overflow: auto; padding: 6px 4px; box-sizing: border-box;
-               background: var(--side); border-right: 1px solid var(--line); user-select: none; }
+               background: var(--side); user-select: none; }
       #side h2 { display: flex; justify-content: space-between; margin: 4px 8px 6px; font-size: 11px; font-weight: 600; text-transform: uppercase;
                   letter-spacing: .04em; color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
       #files details { padding-inline-start: 10px; }
@@ -34,12 +34,16 @@
       #outline button { padding-inline-start: calc(8px + var(--level) * 12px); }
       #files button.current { background: var(--hover); color: var(--accent); font-weight: 600; }
 
-      /* native resize grip (bottom-right corner) instead of a custom splitter */
-      #editor { width: 50%; min-width: 240px; max-width: 85%; resize: horizontal; overflow: hidden;
-                border-right: 1px solid var(--line); }
+      #editor { flex: 0 0 auto; width: 50%; min-width: 200px; overflow: hidden; }
+      /* The bars between the panels: 1px to see, 9px to grab. */
+      .split { flex: 0 0 1px; position: relative; z-index: 30; background: var(--line); cursor: col-resize; touch-action: none; }
+      .split::after { content: ""; position: absolute; inset: 0 -4px; }
+      .split:is(:hover, :focus-visible, .dragging)::after { background: var(--accent); opacity: .5; }
+      .split:focus { outline: none; }
+      #side[hidden] + .split, .no-preview #editor + .split { display: none; }
       #editor .cm-editor { height: 100%; }
       #editor .cm-scroller { font: var(--editor-size, 14px)/1.6 ui-monospace, Menlo, monospace; }
-      #preview { flex: 1; min-width: 0; position: relative; background: var(--pdf); }
+      #preview { flex: 1; min-width: 200px; position: relative; background: var(--pdf); }
       #pdf { position: absolute; inset: 0; overflow: auto; } /* pdf.js requires an absolute container */
       #pdf-find { position: absolute; z-index: 20; top: 8px; right: 16px; display: flex; gap: 4px; align-items: center;
                   padding: 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
@@ -74,7 +78,7 @@
                     background: rgba(255, 196, 0, .45); animation: sync-fade 1.5s ease-out forwards; }
       @keyframes sync-fade { 60% { opacity: 1; } 100% { opacity: 0; } }
       .no-preview #preview { display: none; }
-      .no-preview #editor { flex: 1; max-width: none; resize: none; border-right: 0; }
+      .no-preview #editor { flex: 1; }
       #log { flex-shrink: 0; max-height: 40%; box-sizing: border-box; margin: 0; overflow: auto;
              padding: 8px 10px; background: #1e1e1e; color: #ddd; font: 12px/1.5 ui-monospace, Menlo, monospace;
              white-space: pre-wrap; }
@@ -91,7 +95,9 @@
         <nav id="outline" aria-label="Outline"></nav>
         <nav id="notes" aria-label="Notes"></nav>
       </aside>
+      <div class="split" role="separator" aria-orientation="vertical" aria-label="Sidebar width" tabindex="0" title="Drag to resize, double-click to reset"></div>
       <div id="editor"></div>
+      <div class="split" role="separator" aria-orientation="vertical" aria-label="Editor width" tabindex="0" title="Drag to resize, double-click to reset"></div>
       <div id="preview">
         <div id="pdf"><div class="pdfViewer"></div></div>
         <form id="pdf-find" role="search" hidden>

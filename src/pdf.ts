@@ -18,6 +18,15 @@ linkService.setViewer(viewer);
 
 let current: PDFDocumentLoadingTask | null = null;
 
+// A wider panel shows a bigger page, unless the user chose a zoom.
+let refit: number | undefined;
+new ResizeObserver(() => {
+  clearTimeout(refit);
+  refit = setTimeout(() => {
+    if (current && container.clientWidth && viewer.currentScaleValue === "page-width") viewer.currentScaleValue = "page-width";
+  }, 100);
+}).observe(container);
+
 /** A typeset line from SyncTeX: PDF points, origin at the page's top-left. */
 export type Spot = { page: number; x: number; y: number; w: number; h: number };
 
