@@ -363,6 +363,31 @@ describe("Midad UI", { concurrency: 4 }, () => {
     assert.doesNotMatch(await app.page.textContent("#log"), /Font shape .* undefined/);
   }, { timeout: 900_000 });
 
+  test("marks an error in the file opened from the Problems list", async (t) => {
+    const app = await launch(t, { ...PROJECT, "p/chapters/one.tex": "One.\n\nThe \\oops here.\n" }, { tex: true });
+    const marked = () => app.page.$$eval(".cm-lintRange-error", (e) => e.map((x) => x.textContent));
+    await openProject(app);
+    await app.shows("Built with 1 error");
+    const builds = app.builds.length;
+    await app.page.click("#counts");
+    await app.page.click("#problems button.error");
+    await app.shows("one.tex");
+    await until("cursor on the error", async () => /^Ln 3,/.test(await app.page.textContent("#cursor")));
+    await until("marked", async () => (await marked()).join() === "\\oops" || (await marked()));
+    assert.equal(app.builds.length, builds, "without building again");
+    await app.click("main.tex");
+    await app.shows("main.tex");
+    assert.deepEqual(await marked(), [], "not in another file");
+  }, { timeout: 300_000 });
+
+  test("an editor width from before 0.4.0 is not used", async (t) => {
+    const app = await launch(t, { "a.tex": DOC });
+    await app.page.evaluate(() => localStorage.setItem("width-editor", "0.25")); // was a share of the whole window
+    await app.restart();
+    const [editor, preview] = await app.page.evaluate(() => ["#editor", "#preview"].map((s) => document.querySelector(s).getBoundingClientRect().width));
+    assert(editor > 0.8 * preview, `${editor} beside ${preview}`);
+  });
+
   test("dragging the bars resizes the panels and the PDF", async (t) => {
     const app = await launch(t, { "p/main.tex": DOC }, { tex: true });
     await openProject(app);
