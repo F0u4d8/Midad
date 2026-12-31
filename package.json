@@ -1,7 +1,7 @@
 {
   "name": "midad",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.3.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -9,6 +9,7 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "test": "node --test src/*.test.ts",
+    "notices": "node scripts/notices.mjs",
     "fetch-tools": "sh scripts/fetch-tools.sh",
     "test:ui": "node --test tests/ui.test.mjs"
   },
@@ -26,6 +27,7 @@
     "@tauri-apps/api": "~2.12.0",
     "@tauri-apps/plugin-dialog": "^2.8.4",
     "codemirror": "^6.0.2",
+    "katex": "^0.19.1",
     "pdfjs-dist": "^6.5.438"
   },
   "devDependencies": {

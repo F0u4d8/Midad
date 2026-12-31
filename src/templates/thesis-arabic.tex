@@ -1,0 +1,87 @@
+\documentclass[12pt,a4paper,oneside]{report}
+\usepackage[a4paper,left=2.5cm,right=3cm,top=2.5cm,bottom=2.5cm]{geometry}
+\usepackage{amsmath}
+\usepackage{graphicx}
+\usepackage{setspace}
+\usepackage[hidelinks]{hyperref}
+\usepackage{polyglossia}
+\setmainlanguage[numerals=maghrib]{arabic} % 1 2 3; remove the option for ١ ٢ ٣
+\setotherlanguages{french,english}
+\newfontfamily\arabicfont[Script=Arabic]{Amiri}
+\gappto\captionsarabic{\renewcommand\chaptername{الفصل}}
+\onehalfspacing
+
+\begin{document}
+
+\begin{titlepage}
+  \centering
+  {\large اسم الدولة\par}
+  {\large اسم الوزارة\par}
+  \vspace{1cm}
+  {\Large اسم الجامعة\par}
+  {\large الكلية \\ القسم\par}
+  \vfill
+  {\Huge\bfseries عنوان الأطروحة\par}
+  \vspace{1cm}
+  {\Large \textfrench{Titre de la thèse}\par}
+  \vfill
+  {\large أطروحة مقدمة لنيل شهادة الدكتوراه\par}
+  \vspace{1cm}
+  {\large إعداد: اسم الطالب\par}
+  {\large إشراف: اسم المشرف\par}
+  \vfill
+  {\large السنة الجامعية: \the\year\par}
+\end{titlepage}
+
+\pagenumbering{roman}
+
+\chapter*{شكر وعرفان}
+اكتب الشكر هنا.
+
+\chapter*{الملخص}
+اكتب الملخص هنا.
+
+\textbf{الكلمات المفتاحية:} كلمة أولى، كلمة ثانية.
+
+\begin{french}
+\chapter*{Résumé}
+Résumé de la thèse.
+
+\textbf{Mots-clés :} premier mot, deuxième mot.
+\end{french}
+
+\begin{english}
+\chapter*{Abstract}
+Summary of the thesis.
+
+\textbf{Keywords:} first keyword, second keyword.
+\end{english}
+
+\tableofcontents
+\listoffigures
+\listoftables
+
+\cleardoublepage
+\pagenumbering{arabic}
+
+\chapter{مقدمة عامة}
+
+اكتب النص هنا، وضع الكلمات الأجنبية هكذا: \textfrench{français} أو \textenglish{English}.
+
+% في أطروحة طويلة، ضع كل فصل في ملف: \input{chapters/one}
+
+\chapter{الدراسات السابقة}
+
+\chapter{المنهجية}
+
+\chapter{النتائج والمناقشة}
+
+\chapter{خاتمة عامة}
+
+% Remove the % signs once you have added a citation (Edit > Add Citation).
+% \begin{english}
+% \bibliographystyle{plain}
+% \bibliography{refs}
+% \end{english}
+
+\end{document}

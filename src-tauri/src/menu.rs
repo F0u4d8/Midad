@@ -48,8 +48,14 @@ pub fn build(app: &AppHandle, plugins: &[Command]) -> tauri::Result<()> {
 
     let templates = SubmenuBuilder::new(app, "New from Template")
         .item(&i("template-article", "Article", None)?)
+        .item(&i("template-ieee", "IEEE Conference Paper", None)?)
+        .item(&i("template-lncs", "Springer LNCS Paper", None)?)
+        .item(&i("template-elsevier", "Elsevier Journal Article", None)?)
+        .item(&i("template-thesis", "Thesis", None)?)
+        .separator()
         .item(&i("template-arabic", "Arabic Article", None)?)
         .item(&i("template-mixed", "Arabic and English Article", None)?)
+        .item(&i("template-thesis-arabic", "Arabic and French Thesis", None)?)
         .build()?;
     let recent = Submenu::with_id(app, "recent", "Open Recent", true)?; // filled by set_recent
     let file = SubmenuBuilder::new(app, "File")
@@ -63,6 +69,9 @@ pub fn build(app: &AppHandle, plugins: &[Command]) -> tauri::Result<()> {
         .item(&i("save-as", "Save As…", Some("CmdOrCtrl+Shift+S"))?)
         .separator()
         .item(&i("export", "Export for Submission…", None)?)
+        .separator()
+        .item(&i("export-pdf", "Export as PDF…", None)?)
+        .item(&i("export-word", "Export as Word…", None)?)
         .item(&i("open-pdf", "Open PDF in Default App", None)?)
         .item(&i("reveal-pdf", "Show PDF in Finder", None)?)
         .separator()
@@ -84,7 +93,7 @@ pub fn build(app: &AppHandle, plugins: &[Command]) -> tauri::Result<()> {
         .item(&i("goto-line", "Go to Line…", Some("CmdOrCtrl+L"))?)
         .separator()
         .item(&i("comment", "Toggle Comment", Some("CmdOrCtrl+/"))?)
-        .item(&i("add-doi", "Add Citation from DOI…", Some("CmdOrCtrl+Shift+R"))?)
+        .item(&i("add-doi", "Add Citation…", Some("CmdOrCtrl+Shift+R"))?)
         .item(&i("spelling", "Next Misspelled Word", Some("CmdOrCtrl+;"))?)
         .separator()
         .item(&i("other-language", "Insert Arabic/English Text", Some("CmdOrCtrl+Shift+E"))?)
@@ -117,6 +126,29 @@ pub fn build(app: &AppHandle, plugins: &[Command]) -> tauri::Result<()> {
         .fullscreen()
         .build()?;
 
+    let review = SubmenuBuilder::new(app, "Review")
+        .item(&i("note", "Add Note…", Some("CmdOrCtrl+Alt+M"))?)
+        .separator()
+        .item(&i("check", "Check Paper", None)?)
+        .item(&i("check-refs", "Check References Online", None)?)
+        .item(&i("limits", "Journal Limits…", None)?)
+        .separator()
+        .item(&i("respond", "Respond to Reviewers…", None)?)
+        .item(&i("quote", "Quote in Response…", None)?)
+        .item(&i("changes", "Show Changes for Reviewers…", None)?)
+        .build()?;
+
+    let github = SubmenuBuilder::new(app, "GitHub")
+        .item(&i("github-sync", "Sync", Some("CmdOrCtrl+Shift+P"))?)
+        .separator()
+        .item(&i("github-publish", "Publish to GitHub…", None)?)
+        .item(&i("github-invite", "Invite a Collaborator…", None)?)
+        .item(&i("github-view", "View on GitHub", None)?)
+        .separator()
+        .item(&i("github-clone", "Open from GitHub…", None)?)
+        .item(&i("github-account", "GitHub Account…", None)?)
+        .build()?;
+
     let mut plugin_menu = SubmenuBuilder::new(app, "Plugins");
     for c in plugins {
         plugin_menu = plugin_menu.item(&i(&format!("plugin:{}", c.name), &c.name, c.key.as_deref())?);
@@ -139,10 +171,12 @@ pub fn build(app: &AppHandle, plugins: &[Command]) -> tauri::Result<()> {
     let help = SubmenuBuilder::new(app, "Help")
         .item(&i("help-github", "Midad on GitHub", None)?)
         .item(&i("help-plugins", "Writing Plugins…", None)?)
+        .separator()
+        .item(&i("help-licences", "Open-Source Licences", None)?)
         .build()?;
 
     let menu = MenuBuilder::new(app)
-        .items(&[&app_menu, &file, &edit, &build, &view, &plugin_menu, &window, &help])
+        .items(&[&app_menu, &file, &edit, &build, &review, &view, &github, &plugin_menu, &window, &help])
         .build()?;
     app.set_menu(menu)?;
     app.manage(Recent(recent));
@@ -174,6 +208,11 @@ pub fn on_event(app: &AppHandle, id: &str) {
         },
         "help-github" => drop(app.opener().open_url(GITHUB, None::<&str>)),
         "help-plugins" => drop(app.opener().open_url(PLUGIN_DOCS, None::<&str>)),
+        "help-licences" => {
+            if let Ok(f) = app.path().resolve("THIRD-PARTY-NOTICES.txt", tauri::path::BaseDirectory::Resource) {
+                let _ = app.opener().open_path(f.to_string_lossy(), None::<&str>);
+            }
+        }
         _ => {
             if let Some(name) = id.strip_prefix("plugin:") {
                 let _ = app.emit("plugin:command", name);

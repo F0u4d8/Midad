@@ -73,7 +73,9 @@ class EditorWorkspace extends Workspace {
   }
 }
 
-/** Connect to texlab (a separate process, started by the first message). */
+const RESTART_MS = 10_000; // at most one restart in this time, if texlab keeps crashing on a file
+
+/** Connect to texlab (a separate process, started by the first message), again if it ever exits. */
 let starting: Promise<void> | null = null;
 export const start = () => (starting ??= connect());
 
@@ -95,6 +97,14 @@ async function connect() {
     // F12, Shift-F12, F2, Shift-Alt-F live in the native Build menu (main.ts).
     extensions: [serverCompletion(), hoverTooltips(), signatureHelp()],
   }).connect(transport);
+  let started = Date.now();
+  await listen("lsp-exit", () => {
+    client!.disconnect(); // requests wait until it is back
+    setTimeout(() => {
+      started = Date.now();
+      client!.connect(transport); // also hands it the open files again
+    }, Math.max(0, started + RESTART_MS - Date.now()));
+  });
 }
 
 /**

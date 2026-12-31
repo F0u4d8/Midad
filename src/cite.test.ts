@@ -24,4 +24,12 @@ assert.deepEqual(addEntry(one.text, crossref, "10.1/a"), { text: one.text, key: 
 assert.equal(addEntry(one.text, crossref.replace("10.1/A", "10.1/B"), "10.1/b").key, "Doe_2021-2");
 assert.equal(addEntry("", "@misc{https://doi.org/10.48550/x,\n  author = {Vaswani, A},\n  year = {2017}\n}", "10.48550/x").key, "Vaswani2017");
 assert.throws(() => addEntry("", "<html>", "10.1/x"));
+
+// Zotero: tabs, a trailing comma, private fields, an Arabic author, no DOI.
+const zotero = "\n@phdthesis{___2019,\n\ttitle = {أثر {اللغة}},\n\tabstract = {a, b},\n\tannote = {my private note},\n\tauthor = {بن علي, محمد},\n\tyear = {2019},\n}\n";
+const thesis = addEntry(one.text, zotero, "");
+assert.equal(thesis.key, "ref2019");
+assert(thesis.text.endsWith("@phdthesis{ref2019,\n  title = {أثر {اللغة}},\n  author = {بن علي, محمد},\n  year = {2019}\n}\n"), thesis.text);
+assert.deepEqual(addEntry(thesis.text, zotero, ""), { text: thesis.text, key: "ref2019", added: false });
+assert.equal(addEntry(thesis.text, zotero.replace("أثر", "دور"), "").key, "ref2019-2");
 console.log("cite ok");

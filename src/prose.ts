@@ -24,19 +24,22 @@ const SKIP = new RegExp([
 
 const WORD = /[\p{L}\p{M}]+(?:['’][\p{L}\p{M}]+)*/gu;
 
+/** The text with everything a reader doesn't see as words blanked out; every offset stays the same. */
+export const masked = (tex: string) => tex.replace(SKIP, (m) => m.replace(/[^\n]/gu, (c) => " ".repeat(c.length)));
+
 export type Word = { from: number; to: number; text: string };
 
 // ponytail: a list of common commands, not a LaTeX parser; own macros with \label-like arguments may get flagged.
 export function words(tex: string): Word[] {
   const start = tex.search(/^[^%\n]*\\begin\{document\}/m); // the preamble is code
-  const masked = tex.replace(SKIP, (m) => m.replace(/[^\n]/gu, (c) => " ".repeat(c.length)));
+  const seen = masked(tex);
   const out: Word[] = [];
-  for (const m of masked.matchAll(WORD)) {
+  for (const m of seen.matchAll(WORD)) {
     const [text] = m;
     const from = m.index, to = from + text.length;
     if (from < start || text.length < 2) continue;
     if (/\p{Lu}{2}|\p{Ll}\p{Lu}/u.test(text)) continue; // acronyms and names like LaTeX
-    if (/[\d_]/.test((masked[from - 1] ?? "") + (masked[to] ?? ""))) continue; // x1, my_var
+    if (/[\d_]/.test((seen[from - 1] ?? "") + (seen[to] ?? ""))) continue; // x1, my_var
     out.push({ from, to, text });
   }
   return out;

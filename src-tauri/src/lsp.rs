@@ -1,7 +1,7 @@
 //! Pipe between the frontend's LSP client and a texlab child process.
 //! Rust only frames messages (`Content-Length` headers); it never inspects them.
 
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::{
     io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     process::ChildStdin,
@@ -12,8 +12,8 @@ use tokio::{
 pub struct Lsp(Mutex<Option<ChildStdin>>);
 
 /// Send one JSON-RPC message to texlab, starting it on first use.
-/// Server messages arrive in the frontend as `lsp` events.
-// ponytail: no restart if texlab dies (the client would need to re-initialize); reopen the app.
+/// Server messages arrive in the frontend as `lsp` events; `lsp-exit` tells it that texlab is gone,
+/// so it can introduce itself to a new one.
 #[tauri::command]
 pub async fn lsp_send(message: String, app: AppHandle, lsp: State<'_, Lsp>) -> Result<(), String> {
     let mut slot = lsp.0.lock().await;
@@ -40,6 +40,8 @@ fn start(app: AppHandle) -> Result<ChildStdin, String> {
         while let Some(msg) = read_message(&mut stdout).await {
             let _ = app.emit("lsp", msg);
         }
+        *app.state::<Lsp>().0.lock().await = None; // the next message starts a new one
+        let _ = app.emit("lsp-exit", ());
     });
     Ok(stdin)
 }
