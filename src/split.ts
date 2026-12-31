@@ -9,7 +9,7 @@ for (const bar of main.querySelectorAll<HTMLElement>(".split")) {
   const panel = bar.previousElementSibling as HTMLElement; // the one that changes width
   const isSide = panel.id === "side";
   const row = panel.parentElement!;
-  const key = `width-${isSide ? "side" : "editor"}`;
+  const key = isSide ? "width-side" : "width-group"; // "width-editor", before 0.4.0, was a share of more than the editor and PDF
   // Shares of the window, so the panels keep their proportions when it is resized.
   const set = (share: number | null) => (panel.style.width = share ? `${share * 100}%` : "");
   set(stored<number | null>(key, null));

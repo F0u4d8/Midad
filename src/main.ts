@@ -92,7 +92,6 @@ let project: { dir: string; files: string[] } | null = null; // open folder (⌘
 let path: string | null = null; // file in the editor
 let root: string | null = null; // main document that gets built (may differ when editing an \input file)
 let pdfPath: string | null = null;
-let buildProblems: Problem[] = []; // from the last build, in the open file
 let allProblems: Problem[] = []; // from the last build, in every file
 let tabs: string[] = []; // open files
 let lspDiags: LspDiagnostic[] = []; // from texlab, for the open file
@@ -348,7 +347,6 @@ function show(p: string | null, state: EditorState) {
   path = p;
   dirty = false;
   error = "";
-  buildProblems = [];
   lspDiags = [];
   soon();
 }
@@ -1312,7 +1310,6 @@ async function openPath(p: string, line?: number, buildAfter = true) {
     if (path) states.set(path, view.state);
     const before = states.get(p);
     show(p, before?.doc.eq(before.toText(text)) ? before : EditorState.create({ doc: text, extensions: [extensions, editorTheme(), lsp] }));
-    refreshDiagnostics(); // a remembered state still shows old ones
     if (!tabs.includes(p)) tabs.push(p);
     crlf = text.includes("\r\n");
     stamp = file.stamp;
@@ -1320,9 +1317,12 @@ async function openPath(p: string, line?: number, buildAfter = true) {
     // \input parts (and .bib files) keep building the current main document.
     const magic = magicRoot(p, text);
     const related = root && (isInside(p, root.slice(0, root.lastIndexOf("/"))) || (project && isInside(p, project.dir)));
+    const built = root;
     if (magic) root = magic;
     else if (/^[^%\n]*\\documentclass/m.test(text)) root = p;
     else if (!related && p.endsWith(".tex")) root = p;
+    if (root !== built) allProblems = []; // another paper's
+    refreshDiagnostics(); // a remembered state still shows old ones
     if (!project || !isInside(p, project.dir)) addRecent(p);
     if (line) goToLine(line);
     view.focus();
@@ -1388,15 +1388,8 @@ async function build(): Promise<string | null> {
     if (root !== built) return null; // user switched documents mid-build
     logEl.textContent = b.log;
     const problems = parseLog(b.log);
-    buildProblems = problems.filter((p) => path && isFile(path, p.file));
     const missing = b.ok ? undefinedKeys(b.log) : [];
     allProblems = [...problems, ...missing.map(({ kind, key, line }) => ({ severity: "warning" as const, file: "", line, message: `Undefined \\${kind}`, token: key }))];
-    for (const { kind, key, line } of missing) {
-      // TeX names no file: mark it only if the open file has that key on that line.
-      if (line <= view.state.doc.lines && view.state.doc.line(line).text.includes(key)) {
-        buildProblems.push({ severity: "warning", file: "", line, message: `Undefined \\${kind}`, token: key });
-      }
-    }
     refreshDiagnostics();
     const err = problems.find((p) => p.severity === "error");
     const warnings = problems.filter((p) => p.severity === "warning").length;
@@ -1585,7 +1578,9 @@ function refreshDiagnostics() {
     const from = pos(d.range.start);
     return { from, to: Math.max(from, pos(d.range.end)), severity: LSP_SEVERITY[d.severity ?? 1], message: d.message, source: "texlab" };
   });
-  const fromBuild: Diagnostic[] = buildProblems.map((p) => {
+  // For an undefined key TeX names no file: mark it only if the open file has that key on that line.
+  const here = (p: Problem) => (p.file ? path && isFile(path, p.file) : p.line <= doc.lines && doc.line(p.line).text.includes(p.token!));
+  const fromBuild: Diagnostic[] = allProblems.filter(here).map((p) => {
     const line = doc.line(Math.min(Math.max(p.line, 1), doc.lines));
     const at = p.token ? line.text.lastIndexOf(p.token) : -1;
     return {
