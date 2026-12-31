@@ -115,6 +115,9 @@ pub fn build(app: &AppHandle, plugins: &[Command]) -> tauri::Result<()> {
         .build()?;
 
     let view = SubmenuBuilder::new(app, "View")
+        .item(&i("palette", "Command Palette…", Some("F1"))?)
+        .item(&i("go-to-file", "Go to File…", Some("CmdOrCtrl+P"))?)
+        .separator()
         .item(&i("sidebar", "Show/Hide Sidebar", Some("CmdOrCtrl+Alt+S"))?)
         .item(&i("preview", "Show/Hide PDF", Some("CmdOrCtrl+Alt+P"))?)
         .separator()

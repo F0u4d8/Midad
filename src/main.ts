@@ -16,9 +16,8 @@ import {
   searchKeymap, highlightSelectionMatches, openSearchPanel, findNext, findPrevious, gotoLine,
 } from "@codemirror/search";
 import { autocompletion, completionKeymap, closeBrackets, closeBracketsKeymap, snippet } from "@codemirror/autocomplete";
-import { lintGutter, lintKeymap, nextDiagnostic, openLintPanel, setDiagnostics, type Diagnostic } from "@codemirror/lint";
+import { lintGutter, lintKeymap, nextDiagnostic, setDiagnostics, type Diagnostic } from "@codemirror/lint";
 import { stex } from "@codemirror/legacy-modes/mode/stex";
-import { oneDark } from "@codemirror/theme-one-dark";
 import { bidiLines, flipLine, otherLanguage } from "./bidi";
 import { addEntry, bibFiles, cleanDoi } from "./cite";
 import { checkPaper, citedIn, codeOf, type Issue, type Source } from "./check";
@@ -43,6 +42,8 @@ import { addChange, parseReviews, pointsIn, quotable, responseTex } from "./resp
 import { openSettings, settings, store, stored } from "./settings";
 import "./split";
 import { checkSpelling, nextMisspelled, spelling } from "./spell";
+import { dark, light } from "./theme";
+import { showSide, startWorkbench, togglePanel } from "./workbench";
 
 // "./templates/thesis.tex" -> text; File → New from Template opens it with the id "template-thesis".
 const templates = import.meta.glob<string>("./templates/*.tex", { query: "?raw", import: "default", eager: true });
@@ -73,17 +74,27 @@ const sideEl = document.querySelector<HTMLElement>("#side")!;
 const filesEl = document.querySelector<HTMLElement>("#files")!;
 const outlineEl = document.querySelector<HTMLElement>("#outline")!;
 const notesEl = document.querySelector<HTMLElement>("#notes")!;
+const noFolderEl = document.querySelector<HTMLElement>("#no-folder")!;
+const tabsEl = document.querySelector<HTMLElement>("#tabs")!;
+const crumbsEl = document.querySelector<HTMLElement>("#crumbs")!;
+const pdfNameEl = document.querySelector<HTMLElement>("#pdf-name")!;
+const problemsEl = document.querySelector<HTMLElement>("#problems")!;
+const countsEl = document.querySelector<HTMLElement>("#counts")!;
+const cursorEl = document.querySelector<HTMLElement>("#cursor")!;
+const languageEl = document.querySelector<HTMLElement>("#language")!;
 
 // Follow macOS light/dark. Each new EditorState picks up the current theme.
 const darkMode = matchMedia("(prefers-color-scheme: dark)");
 const theme = new Compartment();
-const editorTheme = () => theme.of(darkMode.matches ? oneDark : []);
+const editorTheme = () => theme.of(darkMode.matches ? dark : light);
 
 let project: { dir: string; files: string[] } | null = null; // open folder (⌘⇧O)
 let path: string | null = null; // file in the editor
 let root: string | null = null; // main document that gets built (may differ when editing an \input file)
 let pdfPath: string | null = null;
-let buildProblems: Problem[] = []; // from the last build (brick 3)
+let buildProblems: Problem[] = []; // from the last build, in the open file
+let allProblems: Problem[] = []; // from the last build, in every file
+let tabs: string[] = []; // open files
 let lspDiags: LspDiagnostic[] = []; // from texlab, for the open file
 const pluginStatus = new Map<string, string>(); // midad.status(id, text)
 let notice = ""; // midad.notify / plugin errors, shown briefly
@@ -118,7 +129,7 @@ const extensions = [
     }),
   }),
   EditorView.updateListener.of((u) => {
-    if (u.docChanged || u.selectionSet) soon();
+    if (u.docChanged || u.selectionSet) (soon(), showCursor());
     if (!u.docChanged) return;
     dirty = true;
     render();
@@ -131,10 +142,16 @@ const view = new EditorView({
   parent: document.querySelector("#editor")!,
   state: EditorState.create({ extensions: [extensions, editorTheme()] }),
 });
-darkMode.addEventListener("change", () => view.dispatch({ effects: theme.reconfigure(darkMode.matches ? oneDark : []) }));
+darkMode.addEventListener("change", () => view.dispatch({ effects: theme.reconfigure(darkMode.matches ? dark : light) }));
 
 const baseName = (p: string) => p.split("/").pop()!;
 const dirName = (p: string) => p.slice(0, p.lastIndexOf("/"));
+const extOf = (p: string) => (isImage(p) || /\.(pdf|eps)$/i.test(p) ? "image" : p.split(".").pop()!.toLowerCase());
+function showCursor() {
+  const { head } = view.state.selection.main;
+  const line = view.state.doc.lineAt(head);
+  cursorEl.textContent = `Ln ${line.number}, Col ${head - line.from + 1}`;
+}
 const currentLine = () => view.state.doc.lineAt(view.state.selection.main.head).number;
 
 let idleTimer: number | undefined;
@@ -175,12 +192,66 @@ function setRecent(paths: string[]) {
 }
 const addRecent = (p: string) => recent[0] !== p && setRecent([p, ...recent.filter((r) => r !== p)]);
 
+let drawn = ""; // what the tabs and the path above the editor show
+function renderTabs() {
+  const now = JSON.stringify([tabs, path, dirty, project?.dir]);
+  if (now === drawn) return;
+  drawn = now;
+  tabsEl.replaceChildren(...[...tabs, ...(path ? [] : [null])].map((p) => {
+    const tab = document.createElement("div");
+    const name = document.createElement("button");
+    const close = document.createElement("button");
+    tab.className = "tab";
+    tab.classList.toggle("active", p === path);
+    tab.classList.toggle("dirty", p === path && dirty);
+    name.textContent = p ? baseName(p) : "Untitled";
+    name.title = p ?? "Not saved yet";
+    name.dataset.ext = p ? extOf(p) : "tex";
+    if (p === path) name.ariaCurrent = "true";
+    name.onclick = () => p && p !== path && openTab(p);
+    close.className = "close";
+    close.textContent = "×";
+    close.ariaLabel = `Close ${name.textContent}`;
+    close.onclick = () => closeTab(p);
+    tab.onauxclick = (e) => e.button === 1 && closeTab(p);
+    tab.append(name, close);
+    return tab;
+  }));
+  tabsEl.querySelector(".active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  const inside = path && project && isInside(path, project.dir);
+  const parts = !path ? ["Untitled"] : inside ? [baseName(project!.dir), ...path.slice(project!.dir.length + 1).split("/")] : path.split("/").slice(-2);
+  crumbsEl.title = path ?? "Untitled";
+  crumbsEl.replaceChildren(...parts.map((part) => Object.assign(document.createElement("span"), { textContent: part })));
+  languageEl.textContent = !path || path.endsWith(".tex") ? "LaTeX" : path.endsWith(".bib") ? "BibTeX" : "LaTeX Style";
+}
+
+async function openTab(p: string) {
+  const was = root;
+  await openPath(p, undefined, false);
+  if (root !== was) build();
+}
+
+async function closeTab(p: string | null) {
+  if (p === path) {
+    const i = p ? tabs.indexOf(p) : tabs.length;
+    const next = tabs[i + 1] ?? tabs[i - 1];
+    if (next) await openTab(next);
+    else await newFile("", !!project);
+    if (p && path === p) return; // the user kept it
+  }
+  tabs = tabs.filter((t) => t !== p);
+  render();
+}
+
 function render() {
   const name = path ? baseName(path) : "Untitled";
+  renderTabs();
+  showCursor();
+  pdfNameEl.textContent = root ? baseName(root).replace(/\.\w+$/, ".pdf") : "PDF";
   document.title = `${dirty ? "● " : ""}${name} — Midad`;
   const builds = path && root && root !== path ? `builds ${baseName(root)}` : "";
   statusEl.textContent = error ||
-    [path ?? "Untitled — ⌘S to choose where to save", builds, buildMsg, ...pluginStatus.values(), notice].filter(Boolean).join("  ·  ");
+    [path ? "" : "⌘S to choose where to save", builds, buildMsg, ...pluginStatus.values(), notice].filter(Boolean).join("  ·  ");
   statusEl.classList.toggle("error", !!error);
   for (const b of filesEl.querySelectorAll<HTMLElement>("button")) {
     b.classList.toggle("current", `${project?.dir}/${b.dataset.path}` === path);
@@ -273,7 +344,7 @@ async function leave(): Promise<boolean> {
 function show(p: string | null, state: EditorState) {
   if (path) states.set(path, view.state);
   view.setState(state);
-  view.dispatch({ effects: theme.reconfigure(darkMode.matches ? oneDark : []) }); // may have changed since
+  view.dispatch({ effects: theme.reconfigure(darkMode.matches ? dark : light) }); // may have changed since
   path = p;
   dirty = false;
   error = "";
@@ -288,6 +359,7 @@ function clearPreview() {
   pdfPath = null;
   noPdfEl.hidden = false;
   buildMsg = "";
+  allProblems = [];
   logEl.textContent = "";
 }
 
@@ -297,7 +369,8 @@ async function newFile(text = "", inProject = false) {
   opening++; // a file still loading must not replace this one
   if (!inProject) {
     project = root = null;
-    sideEl.hidden = true;
+    tabs = [];
+    noFolderEl.hidden = false;
     filesEl.replaceChildren();
   }
   if (!root) clearPreview();
@@ -377,9 +450,10 @@ async function openProject(dir: string, file?: string | null, line?: number) {
   dir = dir.replace(/(.)\/+$/, "$1"); // Finder hands over folders as "paper/"; "paper//main.tex" confuses texlab
   try {
     const p = await invoke<Listing>("open_project", { dir });
-    if (project?.dir !== dir) clearPreview();
+    if (project?.dir !== dir) (clearPreview(), (tabs = []));
     project = { dir, files: p.files };
-    sideEl.hidden = false;
+    noFolderEl.hidden = true;
+    showSide(true);
     renderTree();
     addRecent(dir);
     root = p.root && `${dir}/${p.root}`; // never keep building the previous project
@@ -422,6 +496,7 @@ function renderTree() {
         b.textContent = name;
         b.dataset.path = v;
         b.title = v;
+        b.dataset.ext = extOf(v);
         parent.append(b);
       } else {
         const d = document.createElement("details");
@@ -449,10 +524,16 @@ function renderTree() {
 
 filesEl.addEventListener("click", (e) => {
   const rel = (e.target as HTMLElement).closest("button")?.dataset.path;
-  if (!rel || !project) return;
-  if (/\.(png|jpe?g|gif|svg|eps|pdf)$/i.test(rel)) previewImage(`${project.dir}/${rel}`).catch((e) => flash(`Can't show ${rel}: ${e}`));
-  else openPath(`${project.dir}/${rel}`);
+  if (rel) openFromProject(rel);
 });
+
+function openFromProject(rel: string, line?: number) {
+  if (!project) return;
+  const p = `${project.dir}/${rel}`;
+  if (/\.(png|jpe?g|gif|svg|eps|pdf)$/i.test(rel)) previewImage(p).catch((e) => flash(`Can't show ${rel}: ${e}`));
+  else if (line && p === path) (goToLine(line), view.focus());
+  else openPath(p, line, !line);
+}
 
 filesEl.addEventListener("contextmenu", (e) => {
   if (!project) return;
@@ -549,6 +630,7 @@ async function renameItem(rel: string) {
     return flash(`Can't rename ${rel}: ${e}`);
   }
   if (root) root = moved(root);
+  tabs = tabs.map(moved);
   if (open) {
     const line = currentLine();
     path = moved(open); // text typed since then goes to the new name
@@ -576,6 +658,7 @@ async function trashItem(rel: string) {
     return flash(`Can't delete ${rel}: ${e}`);
   }
   if (gone(root)) root = null;
+  tabs = tabs.filter((t) => !gone(t));
   if (gone(path)) {
     dirty = false;
     path = null;
@@ -1230,6 +1313,7 @@ async function openPath(p: string, line?: number, buildAfter = true) {
     const before = states.get(p);
     show(p, before?.doc.eq(before.toText(text)) ? before : EditorState.create({ doc: text, extensions: [extensions, editorTheme(), lsp] }));
     refreshDiagnostics(); // a remembered state still shows old ones
+    if (!tabs.includes(p)) tabs.push(p);
     crlf = text.includes("\r\n");
     stamp = file.stamp;
     // Which document to build: "% !TEX root = ..." wins, then a file with \documentclass;
@@ -1306,6 +1390,7 @@ async function build(): Promise<string | null> {
     const problems = parseLog(b.log);
     buildProblems = problems.filter((p) => path && isFile(path, p.file));
     const missing = b.ok ? undefinedKeys(b.log) : [];
+    allProblems = [...problems, ...missing.map(({ kind, key, line }) => ({ severity: "warning" as const, file: "", line, message: `Undefined \\${kind}`, token: key }))];
     for (const { kind, key, line } of missing) {
       // TeX names no file: mark it only if the open file has that key on that line.
       if (line <= view.state.doc.lines && view.state.doc.line(line).text.includes(key)) {
@@ -1441,8 +1526,10 @@ const menuActions: Record<string, () => unknown> = {
   "other-language": () => (otherLanguage(view), view.focus()),
   "flip-line": () => flipLine(view),
   "sync-pdf": syncToPdf,
-  log: () => (logEl.hidden = !logEl.hidden),
-  problems: () => openLintPanel(view),
+  log: () => togglePanel("log"),
+  problems: () => togglePanel("problems"),
+  palette: () => palette(">"),
+  "go-to-file": () => palette(""),
   "next-problem": () => nextDiagnostic(view),
   "github-sync": () => onGithub("Syncing with GitHub…", uploading(github.sync)),
   "github-publish": () => onGithub("Publishing to GitHub…", uploading(github.publish)),
@@ -1454,15 +1541,21 @@ const menuActions: Record<string, () => unknown> = {
   references: lspCommand("findReferences"),
   rename: lspEdit("rename"),
   format: lspEdit("format"),
-  sidebar: () => ((sideEl.hidden = !sideEl.hidden), soon()),
+  sidebar: () => (showSide(), soon()),
   "find-pdf": async () => (pdfPath ? (await import("./pdf")).openFind() : flash("No PDF yet: build the document first (⌘B)")),
   preview: () => document.body.classList.toggle("no-preview"),
   "zoom-in": () => zoom(1.1),
   "zoom-out": () => zoom(1 / 1.1),
   "zoom-fit": () => zoom("fit"),
 };
-listen<string>("menu", (e) => {
-  if (!document.querySelector("dialog[open]")) menuActions[e.payload]?.(); // a dialog comes first
+const runMenu = (id: string) => void (document.querySelector("dialog[open]") || menuActions[id]?.()); // a dialog comes first
+listen<string>("menu", (e) => runMenu(e.payload));
+const palette = startWorkbench({
+  run: runMenu,
+  has: (id) => id in menuActions && id !== "palette",
+  files: () => project?.files ?? [],
+  open: (f, line) => openFromProject(f, line),
+  read: (f) => (project ? readText(`${project.dir}/${f}`) : Promise.resolve(null)),
 });
 listen<string>("recent", async ({ payload: p }) => {
   await openAny(p);
@@ -1503,10 +1596,36 @@ function refreshDiagnostics() {
     };
   });
   view.dispatch(setDiagnostics(view.state, [...fromBuild, ...fromLsp]));
+  renderProblems();
+}
+
+/** The Problems panel: the whole paper's, from the last build, and texlab's for the open file. */
+function renderProblems() {
+  const known = [root, path, ...(project?.files.map((f) => `${project!.dir}/${f}`) ?? [])].filter((f) => f !== null);
+  const list = [
+    ...allProblems.map((p) => ({ ...p, message: p.token ? `${p.message}: ${p.token}` : p.message, at: p.file ? known.find((f) => isFile(f, p.file)) : undefined })),
+    ...lspDiags.map((d) => ({ severity: (d.severity ?? 1) > 1 ? "warning" as const : "error" as const, file: "", line: d.range.start.line + 1, message: d.message, at: path ?? undefined })),
+  ];
+  const errors = list.filter((p) => p.severity === "error").length;
+  countsEl.textContent = `⊗ ${errors}  ⚠ ${list.length - errors}`;
+  countsEl.ariaLabel = `${errors} errors, ${list.length - errors} warnings`;
+  const none = document.createElement("p");
+  none.textContent = "No problems found.";
+  problemsEl.replaceChildren(...(list.length ? list.map((p) => {
+    const b = document.createElement("button");
+    const where = document.createElement("small");
+    const file = p.at ?? p.file;
+    where.textContent = `${file ? `${baseName(file)} ` : ""}[Ln ${p.line}]`;
+    b.className = p.severity;
+    b.append(p.message, where);
+    b.onclick = () => (!p.at ? undefined : p.at === path ? (goToLine(p.line), view.focus()) : openPath(p.at, p.line, false));
+    return b;
+  }) : [none]));
 }
 
 document.querySelector("#build")!.addEventListener("click", () => (view.focus(), void buildNow()));
-statusEl.addEventListener("click", () => (logEl.hidden = !logEl.hidden));
+statusEl.addEventListener("click", () => togglePanel("log"));
+countsEl.addEventListener("click", () => togglePanel("problems"));
 
 // macOS would "correct" what is typed in one-line boxes (Replace, Rename, Add Citation): label -> Label.
 document.addEventListener("focusin", ({ target }) => {

@@ -8,14 +8,15 @@ const MIN = { side: 120, editor: 200, preview: 200 }; // as in index.html
 for (const bar of main.querySelectorAll<HTMLElement>(".split")) {
   const panel = bar.previousElementSibling as HTMLElement; // the one that changes width
   const isSide = panel.id === "side";
-  const key = `width-${panel.id}`;
+  const row = panel.parentElement!;
+  const key = `width-${isSide ? "side" : "editor"}`;
   // Shares of the window, so the panels keep their proportions when it is resized.
   const set = (share: number | null) => (panel.style.width = share ? `${share * 100}%` : "");
   set(stored<number | null>(key, null));
 
   const resize = (width: number) => {
-    const total = main.clientWidth;
-    const others = isSide ? MIN.editor + MIN.preview : MIN.preview + panel.offsetLeft - main.offsetLeft;
+    const total = row.clientWidth;
+    const others = (isSide ? MIN.editor : 0) + MIN.preview + panel.offsetLeft - row.offsetLeft;
     const share = Math.max(isSide ? MIN.side : MIN.editor, Math.min(width, total - others)) / total;
     set(share);
     store(key, share);
