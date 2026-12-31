@@ -48,7 +48,7 @@ import { checkSpelling, nextMisspelled, spelling } from "./spell";
 const templates = import.meta.glob<string>("./templates/*.tex", { query: "?raw", import: "default", eager: true });
 
 // Keys owned by the native menu (src-tauri/src/menu.rs). The editor must not bind them too,
-// or one keypress would run the action twice.
+// or one keypress would run the action twice. (Mod-Shift-l: selects matches with cursors we don't draw.)
 const MENU_KEYS = new Set(["Mod-z", "Mod-y", "Mod-Shift-z", "Mod-f", "Mod-g", "Mod-Shift-g", "Mod-l",
   "Mod-/", "Mod-Shift-l", "Mod-Shift-m", "F8"]);
 const notMenu = (km: readonly KeyBinding[]) => km.filter((b) => !MENU_KEYS.has(b.key ?? "") && !MENU_KEYS.has(b.mac ?? ""));
@@ -106,7 +106,16 @@ const extensions = [
   noteLines(() => void addNote()), // before spelling: both answer a right-click
   spelling,
   formulaPreview,
-  EditorView.domEventHandlers({ paste: (e) => pasteSpecial(e) }),
+  EditorView.domEventHandlers({
+    paste: (e) => pasteSpecial(e),
+    // At the end of a wrapped line, CodeMirror's next redraw moves the caret back into the text,
+    // and the dialog or search box that took the focus then ignores typing. Unset the line side
+    // first (not during the event: a panel can take the focus in the middle of an update).
+    blur: (_, v) => queueMicrotask(() => {
+      const { head, empty, assoc } = v.state.selection.main;
+      if (empty && assoc) v.dispatch({ selection: { anchor: head } });
+    }),
+  }),
   EditorView.updateListener.of((u) => {
     if (u.docChanged || u.selectionSet) soon();
     if (!u.docChanged) return;
