@@ -149,7 +149,52 @@ describe("Midad UI", { concurrency: 4 }, () => {
     await app.type("new");
     app.picks.push(app.at("other/new.tex"));
     await app.menu("save");
-    await app.page.waitForSelector('#files button[data-path="new.tex"]');
+    await app.shows("other/new.tex");
+  });
+
+  test("a new document leaves the old project behind; the Build button builds it", async (t) => {
+    const app = await launch(t, { "p/main.tex": DOC, "empty/refs.bib": "" }, { tex: true });
+    const pages = () => app.page.$$eval("#pdf .page", (p) => p.length);
+    const build = () => app.page.click("#build");
+    await openProject(app);
+    await app.shows("Built in");
+    await until("old PDF", async () => (await pages()) > 0);
+
+    for (const item of ["new", "template-article"]) {
+      await app.menu(item);
+      await until("no old PDF", async () => (await pages()) === 0);
+      assert(!(await app.page.isVisible("#side")), "no old files");
+      assert(await app.page.isVisible("#no-pdf"));
+      assert.doesNotMatch(await app.status(), /Built|main\.tex/);
+    }
+    assert(app.emitted.some((e) => e.event === "open" && !e.data.path && e.data.text === ""), "plugins count the new text");
+    const before = app.builds.length;
+    app.picks.push(app.at("fresh.tex")); // an untitled document: Build asks where to save it
+    await build();
+    await app.shows("fresh.tex");
+    await app.shows("Built in");
+    assert.deepEqual([...new Set(app.builds.slice(before))], ["fresh.tex"]);
+    await until("new PDF", async () => (await pages()) > 0);
+    assert(!(await app.page.isVisible("#no-pdf")));
+
+    const again = app.builds.length;
+    await build();
+    await until("built again", () => app.builds.length === again + 1);
+
+    app.picks.push(app.at("empty")); // a folder without a main document
+    await app.menu("open-folder");
+    await app.page.waitForSelector('#files button[data-path="refs.bib"]');
+    await until("no PDF of the other paper", async () => (await pages()) === 0);
+    assert(await app.page.isVisible("#side"));
+
+    // New while the old paper is still building: its PDF must not appear afterwards.
+    app.picks.push(app.at("p"));
+    await app.menu("open-folder");
+    await app.shows("Building");
+    await app.menu("new");
+    await wait(4000);
+    assert.equal(await pages(), 0);
+    assert.doesNotMatch(await app.status(), /Buil/);
   });
 
   test("snippets complete words, not commands or prose", async (t) => {
