@@ -2,6 +2,8 @@
 
 A light, fast, open-source LaTeX editor. Rust core (Tauri), CodeMirror 6 editor, Lua plugins.
 
+![Midad with a paper open: project files and outline on the left, LaTeX source in the middle, the finished PDF on the right](docs/screenshot.png)
+
 ## Install (macOS)
 
 Download `Midad_<version>_aarch64.dmg` (Apple Silicon) from [Releases](https://github.com/F0u4d8/Midad/releases), open it and drag Midad to Applications. Everything is included: the [Tectonic](https://tectonic-typesetting.github.io) TeX engine and the [texlab](https://github.com/latex-lsp/texlab) language server ship inside the app. The first build of a document downloads the LaTeX packages it uses (internet needed once).
