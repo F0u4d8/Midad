@@ -79,7 +79,7 @@
       .tab .close { width: 20px; height: 20px; margin-inline-start: 5px; padding: 0; border-radius: 5px; opacity: 0; }
       .tab:is(:hover, .active, :focus-within) .close { opacity: 1; }
       .tab .close:hover { background: var(--select); }
-      .tab.dirty .close:not(:hover) { font-size: 0; }
+      #tabs .tab.dirty .close:not(:hover) { font-size: 0; }
       .tab.dirty .close { opacity: 1; }
       .tab.dirty .close:not(:hover)::after { content: "●"; font-size: 12px; }
       #crumbs { flex: none; height: 22px; padding: 0 16px; line-height: 22px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; user-select: none; }
@@ -92,6 +92,7 @@
       .split:focus { outline: none; }
       #side[hidden] + .split, .no-preview #group + .split { display: none; }
       #editor .cm-editor { height: 100%; }
+      #editor .cm-line { padding-right: 10px; } /* Arabic lines start here */
       #editor .cm-scroller { font: var(--editor-size, 14px)/1.5 Menlo, Monaco, ui-monospace, monospace; }
       #preview { flex: 1; min-width: 200px; position: relative; background: var(--pdf); }
       #pdf-bar { align-items: center; gap: 2px; padding-inline-end: 8px; }

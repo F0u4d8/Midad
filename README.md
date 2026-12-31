@@ -2,7 +2,7 @@
 
 A light, fast, open-source LaTeX editor. Rust core (Tauri), CodeMirror 6 editor, Lua plugins.
 
-![Midad with a paper open: project files and outline on the left, LaTeX source in the middle, the finished PDF on the right](docs/screenshot.png)
+![Midad with a paper open: the activity bar, project files and outline on the left, tabs with the LaTeX source in the middle, the finished PDF on the right](docs/screenshot.png)
 
 ## Install (macOS)
 
