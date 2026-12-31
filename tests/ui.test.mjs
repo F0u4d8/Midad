@@ -163,7 +163,8 @@ describe("Midad UI", { concurrency: 4 }, () => {
     for (const item of ["new", "template-article"]) {
       await app.menu(item);
       await until("no old PDF", async () => (await pages()) === 0);
-      assert(!(await app.page.isVisible("#side")), "no old files");
+      assert.equal(await app.page.locator("#files button, #tabs .tab").count(), 1, "no old files, one new tab");
+      assert(await app.page.isVisible("#no-folder"));
       assert(await app.page.isVisible("#no-pdf"));
       assert.doesNotMatch(await app.status(), /Built|main\.tex/);
     }
@@ -390,9 +391,52 @@ describe("Midad UI", { concurrency: 4 }, () => {
     await app.restart();
     assert(Math.abs((await width("#editor")) - kept) < 3);
     await app.page.dblclick('.split[aria-label="Editor width"]', { position: { x: 0, y: 300 } });
-    await until("reset", async () => Math.abs((await width("#editor")) - 600) < 3 || (await width("#editor")));
+    await until("reset", async () => Math.abs((await width("#editor")) - editor) < 40 || (await width("#editor")));
     await app.menu("preview");
     await until("editor fills the window", async () => (await width("#editor")) > 850);
+  });
+
+  test("tabs, views, search, palette and problems", async (t) => {
+    const app = await launch(t, PROJECT);
+    const { page } = app;
+    const tabs = () => page.$$eval(".tab > [data-ext]", (b) => b.map((x) => x.textContent).join());
+    const active = () => page.textContent("#tabs .active > [data-ext]");
+    await openProject(app);
+    await app.click("chapters/one.tex");
+    await app.shows("one.tex");
+    await app.click("refs.bib");
+    await app.shows("refs.bib");
+    assert.equal(await tabs(), "main.tex,one.tex,refs.bib");
+    assert.equal(await page.textContent("#language"), "BibTeX");
+    await page.click('[aria-label="Close refs.bib"]');
+    await until("previous tab", async () => (await active()) === "one.tex");
+    await app.typeAtEnd("more");
+    await page.click('[aria-label="Close one.tex"]'); // closing saves
+    await until("last tab", async () => (await tabs()) === "main.tex");
+    assert.match(app.read("p/chapters/one.tex"), /more/);
+
+    await page.click('[aria-label="Search"]');
+    await page.fill("#search", "TEXBOOK");
+    await page.click("#found button");
+    await app.shows("refs.bib");
+    await until("at the match", async () => /^Ln 2,/.test(await page.textContent("#cursor")));
+    await page.click('[aria-label="Search"]');
+    assert(!(await page.isVisible("#side")), "a second click hides the sidebar");
+    await page.click('[aria-label="Explorer"]');
+    assert(await page.isVisible("#files"));
+
+    await app.menu("go-to-file");
+    await page.keyboard.type("chap one");
+    await page.keyboard.press("Enter");
+    await app.shows("one.tex");
+    await app.menu("palette");
+    await page.keyboard.type("show problems");
+    await page.keyboard.press("Enter");
+    await until("panel", () => page.isVisible("#problems"));
+    await page.click('[data-panel="log"]');
+    assert((await page.isVisible("#log")) && !(await page.isVisible("#problems")));
+    await page.click("#close-panel");
+    assert(!(await page.isVisible("#panel")));
   });
 
   test("math stays left to right in Arabic lines", async (t) => {

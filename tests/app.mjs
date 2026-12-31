@@ -337,7 +337,8 @@ export async function launch(t, files = {}, { tex = false, opened = null } = {})
     close: () => app.fire("tauri://close-requested"),
     drop: (name) => app.fire("tauri://drag-drop", { paths: [at(name)], position: { x: 1, y: 1 } }),
     text: () => page.$$eval(".cm-line", (lines) => lines.map((l) => l.textContent).join("\n")),
-    status: () => page.textContent("#status"),
+    /** The open file (its path above the editor) and the status bar's message. */
+    status: () => page.evaluate(() => `${document.querySelector("#crumbs").title} ${document.querySelector("#status").textContent}`),
     /** Texts of the native context menu that opened; then pick one with choose(). */
     async contextMenu() {
       await until("context menu", () => page.evaluate(() => !!window.contextItems));

@@ -25,7 +25,7 @@ cd src-tauri && cargo test
 npm run tauri build    # Midad.app + .dmg in src-tauri/target/release/bundle/
 ```
 
-Every command is in the native menu bar (File, Edit, Build, View, Plugins). Shortcuts: `⌘⇧O` open a project folder (file tree + main document), `⌘O` open a file, `⌘S` save, `⌘B` build (or the **Build** button above the PDF). Edits autosave after 1 s (you can turn that off in Settings, `⌘,`) and every save rebuilds the PDF (a running build is cancelled). If another program changed the file, Midad asks before overwriting it. Errors and warnings show as squiggles with gutter markers (`F8` next problem, `⌘⇧M` problem list). Click the status bar (or `⌘⌥L`) for the full build log. Drag the bars between the panels to resize them (double-click a bar to reset it); the PDF grows to fit. The equation you are typing shows above it. Double-click a word in the PDF to select it in the source (`⌘`-click goes to the line); `⌘J` shows the cursor line in the PDF (SyncTeX).
+The window is laid out like VS Code's: an activity bar (Explorer, Search, Review, GitHub), tabs, a panel with the problems and the build output, and a status bar. Every command is in the native menu bar and in the command palette (`F1`). Shortcuts: `⌘⇧O` open a project folder (file tree + main document), `⌘O` open a file, `⌘P` go to a file of the project, `⌘S` save, `⌘B` build (or the **Build** button above the PDF). Edits autosave after 1 s (you can turn that off in Settings, `⌘,`) and every save rebuilds the PDF (a running build is cancelled). If another program changed the file, Midad asks before overwriting it. Errors and warnings show as squiggles with gutter markers (`F8` next problem, `⌘⇧M` problems of the whole paper). Click the status bar (or `⌘⌥L`) for the full build log. Drag the bars between the panels to resize them (double-click a bar to reset it); the PDF grows to fit. The equation you are typing shows above it. Double-click a word in the PDF to select it in the source (`⌘`-click goes to the line); `⌘J` shows the cursor line in the PDF (SyncTeX).
 
 Language features (texlab): completion for commands, environments, `\ref` labels and `\cite` keys; hover docs; undefined-reference warnings; `F12` go to definition, `Shift-F12` find references, `F2` rename a label or citation key across the project, `⌘⇧F` format (`.tex` files need `latexindent` installed; `.bib` works out of the box).
 
@@ -34,7 +34,8 @@ Midad reopens your last project where you left it (File → Open Recent has the 
 ## Writing
 
 - **Spelling** in English, French and Arabic uses the macOS spell checker and skips commands and math. Right-click an underlined word for suggestions, or press `⌘;` for the next one.
-- **Outline:** the sidebar (`⌘⌥S`) lists the document's sections, following `\input`. `⌘⌥F` searches the PDF.
+- **Outline:** the Explorer (`⌘⌥S` shows or hides the sidebar) lists the document's sections, following `\input`.
+- **Search:** the Search view looks through every file of the project; `⌘⌥F` searches the PDF.
 - **Citations:** `⌘⇧R` takes a title, an author or a DOI. It searches your [Zotero](https://www.zotero.org) library, [OpenAlex](https://openalex.org) and [Crossref](https://www.crossref.org), adds the entry from doi.org to your `.bib` file and inserts the `\cite`.
 - **Zotero:** keep it open, and once turn on *Settings → Advanced → Allow other applications on this computer to communicate with Zotero*. Your own papers are then listed first, including those without a DOI. Your notes, tags and abstracts aren't copied to the `.bib` file.
 - **PDFs of papers:** drop one on the window and choose Cite. Midad finds its DOI on the first page, or lets you search by its title. The PDF itself isn't copied into your project.
