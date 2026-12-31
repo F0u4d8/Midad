@@ -172,7 +172,8 @@ export function reveal(s: Spot) {
   const [x0, , , y1] = pv.pdfPage.view;
   // XYZ with null zoom keeps the current zoom; leave some room above the line.
   viewer.scrollPageIntoView({ pageNumber: s.page, destArray: [null, { name: "XYZ" }, x0, y1 - s.y + 60, null] });
-  const [ax, ay, bx, by] = pv.viewport.convertToViewportRectangle([x0 + s.x, y1 - s.y, x0 + s.x + s.w, y1 - s.y - s.h]);
+  const [ax, ay] = pv.viewport.convertToViewportPoint(x0 + s.x, y1 - s.y);
+  const [bx, by] = pv.viewport.convertToViewportPoint(x0 + s.x + s.w, y1 - s.y - s.h);
   const flash = document.createElement("div");
   flash.className = "sync-flash";
   Object.assign(flash.style, {

@@ -143,7 +143,13 @@ export async function launch(t, files = {}, { tex = false, opened = null } = {})
     },
     lsp_send({ message }) {
       if (!texlab) {
-        texlab = spawn(tool("texlab"), [], { stdio: ["pipe", "pipe", "ignore"] });
+        const child = (texlab = spawn(tool("texlab"), [], { stdio: ["pipe", "pipe", "ignore"] }));
+        child.stdin.on("error", () => {}); // it was killed
+        child.on("exit", () => {
+          if (texlab !== child) return;
+          texlab = null;
+          app.fire("lsp-exit").catch(() => {}); // window closed
+        });
         let buf = Buffer.alloc(0);
         texlab.stdout.on("data", (chunk) => {
           buf = Buffer.concat([buf, chunk]);
@@ -260,6 +266,7 @@ export async function launch(t, files = {}, { tex = false, opened = null } = {})
       return app.wordNotes;
     },
     copy_pdf: ({ from, to }) => fs.copyFileSync(from, to),
+    synctex_view: () => app.spot,
     synctex_edit(args) { // the reader has its own Rust tests
       app.synced = args;
       return app.source;
@@ -357,6 +364,7 @@ export async function launch(t, files = {}, { tex = false, opened = null } = {})
       await page.reload();
       await ready();
     },
+    crashTexlab: () => texlab.kill("SIGKILL"),
     popup: () => page.$$eval(".cm-tooltip-autocomplete li .cm-completionLabel", (l) => l.map((x) => x.textContent)),
     async type(text) {
       await page.focus(".cm-content");

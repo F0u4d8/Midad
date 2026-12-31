@@ -137,10 +137,12 @@ describe("Midad UI", { concurrency: 4 }, () => {
     await app.drop("bad.zip");
     await app.shows("Couldn't open bad.zip");
 
-    app.opened = app.at("other");
+    app.opened = app.at("other") + "/"; // as macOS gives folders
     await app.fire("opened");
     await app.page.waitForSelector('#files button[data-path="chap.tex"]');
+    assert.match(await app.page.textContent("#files"), /^other/);
     await app.click("chap.tex");
+    await app.shows(app.at("other/chap.tex")); // not other//chap.tex
     await until("builds this project, not the previous one", () => app.builds.at(-1) === "other/chap.tex" || app.builds.at(-1));
 
     await app.menu("new");
@@ -198,6 +200,41 @@ describe("Midad UI", { concurrency: 4 }, () => {
     await app.cursorIn("sec:start");
     await app.menu("definition");
     await app.shows("p/main.tex");
+  });
+
+  test("texlab comes back after a crash, with the open file", async (t) => {
+    const app = await launch(t, PROJECT);
+    await openProject(app);
+    await app.click("chapters/one.tex");
+    await app.shows("p/chapters/one.tex");
+    await app.typeAtEnd("\\label{sec:unsaved}\\ref{sec");
+    await until("completion", async () => (await app.popup()).includes("sec:unsaved") || (await app.popup()));
+    await app.page.keyboard.press("Escape");
+    app.crashTexlab();
+    await until("definition works again", async () => {
+      await app.cursorIn("sec:intro");
+      await app.menu("definition");
+      await wait(500);
+      return (await app.status()).includes("p/main.tex");
+    }, 30_000); // it waits up to 10 s before restarting
+  });
+
+  test("macOS doesn't correct what is typed in Replace and Rename", async (t) => {
+    const app = await launch(t, PROJECT);
+    await openProject(app);
+    const plain = (selector) => app.page.$eval(selector, (i) => {
+      i.focus();
+      return [i.spellcheck, i.getAttribute("autocorrect"), i.getAttribute("autocapitalize")];
+    });
+    await app.menu("find");
+    assert.deepEqual(await plain(".cm-search [name=replace]"), [false, "off", "off"]);
+    await until("rename asks", async () => {
+      await app.cursorIn("sec:intro");
+      await app.menu("rename");
+      await wait(300);
+      return !!(await app.page.$(".cm-lsp-rename-panel input"));
+    });
+    assert.deepEqual(await plain(".cm-lsp-rename-panel input"), [false, "off", "off"]);
   });
 
   test("builds, shows the PDF and reports problems", async (t) => {
@@ -575,6 +612,21 @@ describe("Midad UI", { concurrency: 4 }, () => {
       return !!line && s.toString() === "cat" && s.getRangeAt(0).startOffset > 10;
     }));
   });
+
+  test("Show Cursor in PDF marks the place", async (t) => {
+    const app = await launch(t, { "p/main.tex": DOC }, { tex: true });
+    await openProject(app);
+    await app.shows("Built in");
+    await until("page drawn", async () => (await app.page.$$("#pdf .page canvas")).length === 1);
+    app.spot = { page: 1, x: 100, y: 200, w: 300, h: 20 };
+    await app.menu("sync-pdf");
+    const flash = await app.page.waitForSelector(".sync-flash", { state: "attached", timeout: 5000 });
+    const [x, y, w, h] = await flash.evaluate((f) => [f.style.left, f.style.top, f.style.width, f.style.height].map(parseFloat));
+    const scale = w / 300;
+    assert(scale > 0.2);
+    for (const [got, want] of [[x, 100], [y, 200], [h, 20]]) assert(Math.abs(got / scale - want) < 0.5, `${got / scale} is not ${want}`);
+    assert.doesNotMatch(await app.status(), /Sync failed/);
+  }, { timeout: 300_000 });
 
   test("pasted cells become a table, images become figures", async (t) => {
     const png = fs.readFileSync(new URL("../src-tauri/icons/32x32.png", import.meta.url));

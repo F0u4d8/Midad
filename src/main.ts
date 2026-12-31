@@ -348,6 +348,7 @@ async function openFolder() {
 /** `file` (from the last session) is opened instead of the main document if it still exists. */
 async function openProject(dir: string, file?: string | null, line?: number) {
   if (!(await leave())) return;
+  dir = dir.replace(/(.)\/+$/, "$1"); // Finder hands over folders as "paper/"; "paper//main.tex" confuses texlab
   try {
     const p = await invoke<Listing>("open_project", { dir });
     project = { dir, files: p.files };
@@ -1465,6 +1466,14 @@ function refreshDiagnostics() {
 }
 
 statusEl.addEventListener("click", () => (logEl.hidden = !logEl.hidden));
+
+// macOS would "correct" what is typed in one-line boxes (Replace, Rename, Add Citation): label -> Label.
+document.addEventListener("focusin", ({ target }) => {
+  if (!(target instanceof HTMLInputElement)) return;
+  target.spellcheck = false;
+  target.setAttribute("autocorrect", "off");
+  target.setAttribute("autocapitalize", "off");
+});
 
 // Closing or quitting (⌘Q comes here too): save, or ask about text that can't be saved.
 getCurrentWindow().onCloseRequested(async (e) => {
