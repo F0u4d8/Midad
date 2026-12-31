@@ -230,6 +230,23 @@ describe("Midad UI", { concurrency: 4 }, () => {
     assert.equal(await app.page.inputValue(".cm-search [name=search]"), "abc");
   });
 
+  test("texlab's error goes away once the text is corrected", async (t) => {
+    const app = await launch(t, { "a.tex": DOC.replace("Hello", "\\section{A}\\label{sec:start}") });
+    await app.open("a.tex");
+    const errors = () => app.page.$$eval(".cm-lintRange-error", (e) => e.map((x) => x.textContent));
+    await app.typeAtEnd("\\ref{sec:st");
+    await until("marked", async () => (await errors()).includes("sec:st") || (await errors()));
+    await app.page.keyboard.press("Escape"); // no completion: it would send the text itself
+    await app.page.keyboard.type("art");
+    await app.page.keyboard.press("Escape");
+    await until("not marked", async () => (await errors()).length === 0 || (await errors()), 5000);
+
+    app.crashTexlab(); // typed while it is away: it gets the text when it is back
+    await app.page.keyboard.press("Meta+ArrowRight");
+    await app.page.keyboard.type("\\ref{nope}");
+    await until("marked again", async () => (await errors()).includes("nope") || (await errors()), 30_000);
+  });
+
   test("texlab comes back after a crash, with the open file", async (t) => {
     const app = await launch(t, PROJECT);
     await openProject(app);
