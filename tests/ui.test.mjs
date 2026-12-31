@@ -200,6 +200,34 @@ describe("Midad UI", { concurrency: 4 }, () => {
     await app.cursorIn("sec:start");
     await app.menu("definition");
     await app.shows("p/main.tex");
+
+    await app.cursorIn("section"); // where Go to Definition leaves the cursor
+    await app.menu("rename");
+    await app.shows("Put the cursor on a label");
+    assert.equal(await app.page.$(".cm-lsp-rename-panel"), null);
+
+    await app.typeAtEnd("$\\sqrt{x}$");
+    await app.page.hover(".cm-line >> text=sqrt");
+    await until("symbol image", () => app.page.$eval(".cm-lsp-hover-tooltip img", (i) => i.naturalWidth > 0).catch(() => "no image"));
+  });
+
+  test("a dialog takes typing with the cursor at the end of a wrapped line", async (t) => {
+    const app = await launch(t, { "a.tex": DOC.replace("Hello", "Hello ".repeat(60)) });
+    await app.open("a.tex");
+    await app.cursorIn("Hello");
+    await app.page.keyboard.press("Meta+ArrowRight");
+    await app.menu("add-doi");
+    await wait(500); // the caret moved a moment after the dialog opened
+    await app.page.keyboard.type("abc");
+    assert.equal(await app.page.inputValue("dialog[open] input"), "abc");
+    await app.page.keyboard.press("Escape");
+
+    await app.cursorIn("Hello");
+    await app.page.keyboard.press("Meta+ArrowRight");
+    await app.menu("find");
+    await wait(500);
+    await app.page.keyboard.type("abc");
+    assert.equal(await app.page.inputValue(".cm-search [name=search]"), "abc");
   });
 
   test("texlab comes back after a crash, with the open file", async (t) => {

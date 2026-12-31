@@ -103,7 +103,7 @@ pub fn build(app: &AppHandle, plugins: &[Command]) -> tauri::Result<()> {
     let build = SubmenuBuilder::new(app, "Build")
         .item(&i("build", "Build", Some("CmdOrCtrl+B"))?)
         .item(&i("sync-pdf", "Show Cursor in PDF", Some("CmdOrCtrl+J"))?)
-        .item(&i("log", "Show/Hide Build Log", Some("CmdOrCtrl+Shift+L"))?)
+        .item(&i("log", "Show/Hide Build Log", Some("CmdOrCtrl+Alt+L"))?)
         .separator()
         .item(&i("problems", "Show Problems", Some("CmdOrCtrl+Shift+M"))?)
         .item(&i("next-problem", "Next Problem", Some("F8"))?)
@@ -111,7 +111,7 @@ pub fn build(app: &AppHandle, plugins: &[Command]) -> tauri::Result<()> {
         .item(&i("definition", "Go to Definition", Some("F12"))?)
         .item(&i("references", "Find References", Some("Shift+F12"))?)
         .item(&i("rename", "Rename Label…", Some("F2"))?)
-        .item(&i("format", "Format Document", Some("Shift+Alt+F"))?)
+        .item(&i("format", "Format Document", Some("CmdOrCtrl+Shift+F"))?)
         .build()?;
 
     let view = SubmenuBuilder::new(app, "View")

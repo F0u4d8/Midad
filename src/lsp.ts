@@ -94,7 +94,9 @@ async function connect() {
     notificationHandlers: {
       "textDocument/publishDiagnostics": (_c, p) => (sameUri(p.uri, currentUri) && hooks.diagnostics(p.diagnostics), true),
     },
-    // F12, Shift-F12, F2, Shift-Alt-F live in the native Build menu (main.ts).
+    // texlab writes an image's size inside its address ("data:…|width=48,height=48"), which breaks it.
+    sanitizeHTML: (html) => html.replace(/(src="data:image\/[^"]*?)(?:\||%7C)width=(\d+),height=(\d+)"/g, '$1" width="$2" height="$3"'),
+    // F12, Shift-F12, F2, Cmd-Shift-F live in the native Build menu (main.ts).
     extensions: [serverCompletion(), hoverTooltips(), signatureHelp()],
   }).connect(transport);
   let started = Date.now();
@@ -140,6 +142,8 @@ export async function rename(view: EditorView): Promise<string | null> {
   const range = await plugin.client.request<unknown, { start: Pos; end: Pos } | null>("textDocument/prepareRename", at);
   if (!range) return "Put the cursor on a label or citation key to rename it";
   const [span] = toChanges(view.state.doc.toString(), [{ range, newText: "" }]);
+  // texlab renames commands too, even built-in ones like \section, which breaks the paper.
+  if (view.state.sliceDoc(span.from - 1, span.from) === "\\") return "Put the cursor on a label or citation key to rename it";
   const old = view.state.sliceDoc(span.from, span.to);
 
   const { close, result } = showDialog(view, {
