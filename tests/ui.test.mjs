@@ -709,12 +709,13 @@ describe("Midad UI", { concurrency: 4 }, () => {
     assert(!app.pandoc);
     app.answers.push("Download");
     app.picks.push(app.at("out.docx"));
-    await until("exported", async () => (await app.menu("export-word"), app.words.length === 1));
+    // Asked again until the export before has ended, but not after: "Still exporting" would hide "Exported".
+    await until("exported", async () => (app.answers.length && (await app.menu("export-word")), app.words.length === 1));
     await app.shows("Exported out.docx");
     assert.equal(app.words[0].path, app.at("good.tex"));
     app.wordNotes = "Left out: a drawing";
     app.picks.push(app.at("out.docx"));
-    await app.menu("export-word");
+    await until("exported again", async () => (app.picks.length && (await app.menu("export-word")), app.words.length === 2));
     await app.shows("some things couldn't be converted");
     assert.equal(await app.page.textContent("#log"), "Left out: a drawing");
   });
