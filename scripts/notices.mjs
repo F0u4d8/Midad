@@ -1,4 +1,4 @@
-// Collect the licences of everything inside Midad.app into src-tauri/THIRD-PARTY-NOTICES.txt.
+// Collect the licences of everything inside Midad into src-tauri/THIRD-PARTY-NOTICES.txt.
 // Run after changing dependencies: npm run notices (needs cargo, and internet for two licence texts).
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -24,10 +24,12 @@ const add = (name, dir, licence) => {
 };
 
 const tauri = path.join(root, "src-tauri");
-const used = new Set(run("cargo", ["tree", "--locked", "--target", "aarch64-apple-darwin", "-e", "normal", "--prefix", "none", "-f", "{p}"], tauri)
-  .split("\n").map((l) => l.split(" ").slice(0, 2).join(" ")));
-for (const p of JSON.parse(run("cargo", ["metadata", "--locked", "--format-version", "1", "--filter-platform", "aarch64-apple-darwin"], tauri)).packages) {
-  if (p.source && used.has(`${p.name} v${p.version}`)) add(`${p.name} ${p.version}`, path.dirname(p.manifest_path), p.license);
+for (const target of ["aarch64-apple-darwin", "x86_64-pc-windows-msvc"]) {
+  const used = new Set(run("cargo", ["tree", "--locked", "--target", target, "-e", "normal", "--prefix", "none", "-f", "{p}"], tauri)
+    .split("\n").map((l) => l.split(" ").slice(0, 2).join(" ")));
+  for (const p of JSON.parse(run("cargo", ["metadata", "--locked", "--format-version", "1", "--filter-platform", target], tauri)).packages) {
+    if (p.source && used.has(`${p.name} v${p.version}`)) add(`${p.name} ${p.version}`, path.dirname(p.manifest_path), p.license);
+  }
 }
 for (const dir of run("npm", ["ls", "--omit=dev", "--all", "--parseable"]).trim().split("\n").slice(1)) {
   const p = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8"));
@@ -37,7 +39,7 @@ for (const dir of run("npm", ["ls", "--omit=dev", "--all", "--parseable"]).trim(
 const [tectonic, texlab] = [version("TECTONIC"), version("TEXLAB")];
 const line = "=".repeat(78);
 const out = `Midad is free software under the MIT License: https://github.com/F0u4d8/Midad
-This file lists the work of others that is included in Midad.app.
+This file lists the work of others that is included in Midad.
 
 ${line}
 texlab ${texlab}, the LaTeX language server. A separate, unmodified program.

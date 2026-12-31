@@ -1,4 +1,4 @@
-// Runs the built frontend (dist/) in WebKit, the engine Midad uses on macOS, with the Rust side
+// Runs the built frontend (dist/) in the engine Midad uses, WebKit on macOS and Edge on Windows, with the Rust side
 // replaced by a small stand-in that works on real files in a temporary folder.
 // texlab and Tectonic are the real bundled programs.
 import assert from "node:assert";
@@ -8,11 +8,20 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { webkit } from "playwright-core";
+import { chromium, webkit } from "playwright-core";
 
 const REPO = path.resolve(import.meta.dirname, "..");
-const TRIPLE = `${process.arch === "arm64" ? "aarch64" : "x86_64"}-apple-darwin`;
+export const WINDOWS = process.platform === "win32";
+const TRIPLE = WINDOWS ? "x86_64-pc-windows-msvc.exe" : `${process.arch === "arm64" ? "aarch64" : "x86_64"}-apple-darwin`;
 export const tool = (name) => path.join(REPO, `src-tauri/binaries/${name}-${TRIPLE}`);
+/** Midad's own paths have "/" everywhere; the system's dialogs give "\\" on Windows. */
+const slashes = (p) => (WINDOWS ? p.replaceAll("\\", "/") : p);
+const native = (p) => (WINDOWS && p ? path.win32.normalize(p) : p);
+const TAR = `${process.env.SystemRoot}\\System32\\tar.exe`;
+export const zip = (from, to) => (WINDOWS ? execFileSync(TAR, ["-a", "-cf", to, "-C", from, "."]) : execFileSync("/usr/bin/ditto", ["-c", "-k", from, to]));
+const KEYS = !WINDOWS ? {} : {
+  "Meta+ArrowLeft": "Home", "Meta+ArrowRight": "End", "Meta+Shift+ArrowRight": "Shift+End", "Meta+ArrowUp": "Control+Home", "Meta+ArrowDown": "Control+End",
+};
 const TYPES = { ".html": "text/html", ".css": "text/css", ".js": "text/javascript", ".mjs": "text/javascript", ".svg": "image/svg+xml" };
 const stamp = (data) => createHash("md5").update(data).digest("hex");
 const isSource = (f) => /\.(tex|bib|sty|cls)$/.test(f);
@@ -31,7 +40,7 @@ export async function start() {
   });
   await new Promise((done) => server.listen(0, "127.0.0.1", done));
   url = `http://127.0.0.1:${server.address().port}/`;
-  browser = await webkit.launch();
+  browser = await (WINDOWS ? chromium.launch({ channel: "msedge" }) : webkit.launch());
 }
 
 export async function stop() {
@@ -55,8 +64,8 @@ export async function until(what, check, ms = 10_000) {
  * Real Tectonic builds only with `tex: true`; otherwise builds do nothing, which is faster.
  */
 export async function launch(t, files = {}, { tex = false, opened = null } = {}) {
-  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "midad-ui-")));
-  const at = (name) => path.join(dir, name);
+  const dir = slashes(fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "midad-ui-"))));
+  const at = (name) => path.posix.join(dir, name);
   const write = (name, data) => {
     fs.mkdirSync(path.dirname(at(name)), { recursive: true });
     fs.writeFileSync(at(name), data);
@@ -99,6 +108,8 @@ export async function launch(t, files = {}, { tex = false, opened = null } = {})
   };
   const context = await browser.newContext({ viewport: { width: 1200, height: 800 } });
   const page = (app.page = await context.newPage());
+  const press = page.keyboard.press.bind(page.keyboard);
+  page.keyboard.press = (key, options) => press(KEYS[key] ?? key, options);
   page.on("pageerror", (e) => app.errors.push(e.message));
 
   let texlab;
@@ -121,20 +132,21 @@ export async function launch(t, files = {}, { tex = false, opened = null } = {})
     },
     // Root detection has its own Rust test; this only needs the simple cases.
     open_project({ dir: d }) {
-      const found = fs.readdirSync(d, { recursive: true }).filter(isListed).sort();
+      const found = fs.readdirSync(d, { recursive: true }).map(slashes).filter(isListed).sort();
       return { files: found, root: found.find((f) => f === "main.tex") ?? null };
     },
     unzip({ path: p }) {
       const out = p.replace(/\.zip$/, "");
       try {
-        execFileSync("/usr/bin/ditto", ["-x", "-k", p, out], { stdio: "ignore" });
+        if (WINDOWS) (fs.mkdirSync(out), execFileSync(TAR, ["-xf", p, "-C", out], { stdio: "ignore" }));
+        else execFileSync("/usr/bin/ditto", ["-x", "-k", p, out], { stdio: "ignore" });
       } catch {
         throw "not a readable zip file";
       }
       return out;
     },
     build({ path: p, texlive, trusted }) {
-      app.builds.push(path.relative(dir, p));
+      app.builds.push(slashes(path.relative(dir, p)));
       app.engines.push({ texlive, trusted });
       const pdf = p.replace(/tex$/, "pdf");
       if (!tex) return { ok: false, pdf, log: "", ms: 0 };
@@ -281,8 +293,8 @@ export async function launch(t, files = {}, { tex = false, opened = null } = {})
     finish_export({ target }) {
       fs.writeFileSync(target, "zip");
     },
-    "plugin:dialog|open": () => app.picks.shift() ?? null,
-    "plugin:dialog|save": () => app.picks.shift() ?? null,
+    "plugin:dialog|open": () => native(app.picks.shift()) ?? null,
+    "plugin:dialog|save": () => native(app.picks.shift()) ?? null,
     "plugin:dialog|message"({ title, message }) {
       app.asked.push(title);
       app.lastMessage = message;
@@ -335,7 +347,7 @@ export async function launch(t, files = {}, { tex = false, opened = null } = {})
     fire: (event, payload = null) => page.evaluate(([e, p]) => window.fire(e, p), [event, payload]),
     menu: (id) => app.fire("menu", id),
     close: () => app.fire("tauri://close-requested"),
-    drop: (name) => app.fire("tauri://drag-drop", { paths: [at(name)], position: { x: 1, y: 1 } }),
+    drop: (name) => app.fire("tauri://drag-drop", { paths: [native(at(name))], position: { x: 1, y: 1 } }),
     text: () => page.$$eval(".cm-line", (lines) => lines.map((l) => l.textContent).join("\n")),
     /** The open file (its path above the editor) and the status bar's message. */
     status: () => page.evaluate(() => `${document.querySelector("#crumbs").title} ${document.querySelector("#status").textContent}`),
@@ -406,7 +418,7 @@ export async function launch(t, files = {}, { tex = false, opened = null } = {})
   t.after(async () => {
     await context.close();
     texlab?.kill();
-    fs.rmSync(dir, { recursive: true, force: true }); // the mkdtemp folder made above
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10 }); // the mkdtemp folder made above
     assert.deepEqual(app.errors, [], "uncaught errors in the page");
   });
   await page.goto(url);

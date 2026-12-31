@@ -1,7 +1,8 @@
 #!/bin/sh
-# Download the pinned Tectonic and texlab builds that ship inside Midad.app (Tauri sidecars)
+# Download the pinned Tectonic and texlab builds that ship inside Midad (Tauri sidecars)
 # into src-tauri/binaries/<name>-<target-triple>. Checksums are pinned: a changed download fails.
 set -eu
+# On Windows, run this in Git Bash.
 
 TECTONIC=0.17.0
 TEXLAB=5.26.0
@@ -16,7 +17,16 @@ case "$triple" in
     tectonic_sha=7c90ef5b6ddb1eb1937e4337add5237b79338e4b9676459fa91187d24d6cdf80
     texlab_sha=6091611f756b28e1a57612b130c196df4b0bb6e22dde5cf5d890578513397daf
     texlab_arch=x86_64-macos ;;
+  x86_64-pc-windows-msvc)
+    tectonic_sha=f61ce51f0b0ade1015b7de7ef368541c5424e9756ecbd0d7af97d6d48030845f
+    texlab_sha=cb028d44c3d2b85d36a2ed52d41a0ff43a341b1f04c500c56c4524c4eb72b316
+    texlab_arch=x86_64-windows ;;
   *) echo "fetch-tools: no pinned builds for $triple yet (add them here)" >&2; exit 1 ;;
+esac
+
+case "$triple" in
+  *windows*) exe=.exe zip=zip ;;
+  *) exe= zip=tar.gz ;;
 esac
 
 dir="$(cd "$(dirname "$0")/.." && pwd)/src-tauri/binaries"
@@ -25,18 +35,21 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
 fetch() { # <name> <url> <sha256>
-  out="$dir/$1-$triple"
+  out="$dir/$1-$triple$exe"
   if [ -x "$out" ] && [ "$(cat "$out.sha256" 2>/dev/null)" = "$3" ]; then
     echo "$1: up to date"; return
   fi
   echo "$1: downloading $2"
-  curl -fsSL --retry 3 "$2" -o "$tmp/$1.tar.gz"
-  echo "$3  $tmp/$1.tar.gz" | shasum -a 256 -c - >/dev/null || { echo "$1: checksum mismatch, refusing" >&2; exit 1; }
-  tar -xzf "$tmp/$1.tar.gz" -C "$tmp" "$1"
-  mv "$tmp/$1" "$out"
+  curl -fsSL --retry 3 "$2" -o "$tmp/$1.$zip"
+  echo "$3  $tmp/$1.$zip" | shasum -a 256 -c - >/dev/null || { echo "$1: checksum mismatch, refusing" >&2; exit 1; }
+  case "$zip" in
+    zip) unzip -q "$tmp/$1.zip" "$1$exe" -d "$tmp" ;;
+    *) tar -xzf "$tmp/$1.$zip" -C "$tmp" "$1" ;;
+  esac
+  mv "$tmp/$1$exe" "$out"
   chmod +x "$out"
   echo "$3" > "$out.sha256"
 }
 
-fetch tectonic "https://github.com/tectonic-typesetting/tectonic/releases/download/tectonic%40$TECTONIC/tectonic-$TECTONIC-$triple.tar.gz" "$tectonic_sha"
-fetch texlab "https://github.com/latex-lsp/texlab/releases/download/v$TEXLAB/texlab-$texlab_arch.tar.gz" "$texlab_sha"
+fetch tectonic "https://github.com/tectonic-typesetting/tectonic/releases/download/tectonic%40$TECTONIC/tectonic-$TECTONIC-$triple.$zip" "$tectonic_sha"
+fetch texlab "https://github.com/latex-lsp/texlab/releases/download/v$TEXLAB/texlab-$texlab_arch.$zip" "$texlab_sha"

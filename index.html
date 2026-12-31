@@ -51,7 +51,7 @@
       #files summary::-webkit-details-marker { display: none; }
       #files button.current { background: var(--select); }
       /* File types, as VS Code's icons do. */
-      :is(#files, #tabs) [data-ext]::before { content: "T"; display: inline-block; width: 15px; margin-inline-end: 5px; color: #519aba; font: 700 11px ui-monospace, Menlo, monospace; text-align: center; }
+      :is(#files, #tabs) [data-ext]::before { content: "T"; display: inline-block; width: 15px; margin-inline-end: 5px; color: #519aba; font: 700 11px ui-monospace, Menlo, Consolas, monospace; text-align: center; }
       :is(#files, #tabs) [data-ext=bib]::before { content: "B"; color: #cbab2c; }
       :is(#files, #tabs) [data-ext=image]::before { content: "▣"; color: #a074c4; }
       :is(#files, #tabs) :is([data-ext=sty], [data-ext=cls])::before { content: "#"; }
@@ -93,7 +93,7 @@
       #side[hidden] + .split, .no-preview #group + .split { display: none; }
       #editor .cm-editor { height: 100%; }
       #editor .cm-line { padding-right: 10px; } /* Arabic lines start here */
-      #editor .cm-scroller { font: var(--editor-size, 14px)/1.5 Menlo, Monaco, ui-monospace, monospace; }
+      #editor .cm-scroller { font: var(--editor-size, 14px)/1.5 Menlo, Monaco, ui-monospace, Consolas, monospace; }
       #preview { flex: 1; min-width: 200px; position: relative; background: var(--pdf); }
       #pdf-bar { align-items: center; gap: 2px; padding-inline-end: 8px; }
       #pdf-bar .tab { margin-inline-end: auto; padding-inline-end: 12px; }
@@ -117,7 +117,7 @@
       dialog small:not([hidden]) { display: block; margin-inline-start: 20px; color: var(--muted); max-width: 360px; }
       dialog input[name=text] { display: block; width: 100%; box-sizing: border-box; margin-top: 4px; font: inherit; padding: 4px 6px; }
       dialog textarea { display: block; width: 560px; height: 260px; box-sizing: border-box; margin-top: 4px; font: inherit; padding: 6px; }
-      dialog .code { display: block; margin: 12px 0; font: 600 22px ui-monospace, Menlo, monospace; text-align: center; user-select: all; }
+      dialog .code { display: block; margin: 12px 0; font: 600 22px ui-monospace, Menlo, Consolas, monospace; text-align: center; user-select: all; }
       .pick { width: 560px; }
       .pick form > div { max-height: 55vh; overflow: auto; }
       .pick form > div button { display: block; width: 100%; padding: 7px 8px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; text-align: start; }
@@ -144,7 +144,7 @@
       #panel header [aria-selected=true] { color: var(--fg); box-shadow: inset 0 -1px var(--button); }
       #panel header .icon { margin-inline-start: auto; }
       #problems, #log { flex: 1; min-height: 0; margin: 0; overflow: auto; }
-      #log { padding: 4px 18px 8px; font: 12px/1.5 Menlo, ui-monospace, monospace; white-space: pre-wrap; }
+      #log { padding: 4px 18px 8px; font: 12px/1.5 Menlo, ui-monospace, Consolas, monospace; white-space: pre-wrap; }
       #problems button { display: block; width: 100%; padding: 3px 18px; text-align: start; }
       #problems button:hover { background: var(--hover); }
       #problems p { margin: 6px 18px; color: var(--muted); }
@@ -267,7 +267,7 @@
         <label><input name="reopen" type="checkbox" /> Reopen the last project at startup</label>
         <label><input name="equations" type="checkbox" /> Show the equation while typing it</label>
         <label>Your name, for notes to co-authors <input name="name" autocomplete="off" dir="auto" /></label>
-        <fieldset>
+        <fieldset id="spell-languages">
           Check spelling in
           <label><input name="spell-en" type="checkbox" /> English</label>
           <label><input name="spell-fr" type="checkbox" /> French</label>

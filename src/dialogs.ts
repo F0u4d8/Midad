@@ -1,6 +1,19 @@
 import { Menu } from "@tauri-apps/api/menu";
 import { LogicalPosition } from "@tauri-apps/api/dpi";
+import * as system from "@tauri-apps/plugin-dialog";
 import type { Limits } from "./limits";
+import { slashes } from "./paths";
+import { local } from "./platform";
+
+export async function open(options: Omit<system.OpenDialogOptions, "multiple">): Promise<string | null> {
+  const picked = await system.open({ ...options, multiple: false });
+  return picked && slashes(picked);
+}
+
+export async function save(options: system.SaveDialogOptions): Promise<string | null> {
+  const target = await system.save(options);
+  return target && slashes(target);
+}
 
 /** Ask for one line of text (or many: `long`); null if cancelled. (WKWebView has no window.prompt.) */
 export function ask(title: string, label: string, value = "", ok = "OK", long = false): Promise<string | null> {
@@ -42,7 +55,7 @@ export type Item = { text: string; action: () => unknown; enabled?: boolean };
 
 /** Native context menu, at the mouse unless `at` is given. */
 export async function contextMenu(items: Item[], at?: { x: number; y: number }) {
-  const menu = await Menu.new({ items: items.map((i) => ({ text: i.text.replace(/&/g, "&&"), enabled: i.enabled, action: () => void i.action() })) });
+  const menu = await Menu.new({ items: items.map((i) => ({ text: local(i.text).replace(/&/g, "&&"), enabled: i.enabled, action: () => void i.action() })) });
   await menu.popup(at && new LogicalPosition(at.x, at.y));
 }
 

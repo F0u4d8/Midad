@@ -1,0 +1,2 @@
+# The same bytes on Windows: sources are compiled in, and compared in tests.
+* text=auto eol=lf

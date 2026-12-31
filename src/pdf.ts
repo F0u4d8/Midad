@@ -2,6 +2,7 @@
 import { GlobalWorkerOptions, getDocument, type PDFDocumentLoadingTask } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { EventBus, PDFFindController, PDFLinkService, PDFViewer } from "pdfjs-dist/legacy/web/pdf_viewer.mjs";
 import "pdfjs-dist/legacy/web/pdf_viewer.css";
+import { onWindows } from "./platform";
 import type { Clicked } from "./locate";
 import type { FirstPage } from "./paper";
 import workerSrc from "pdfjs-dist/legacy/build/pdf.worker.min.mjs?url";
@@ -57,9 +58,9 @@ function clickedWord(): Clicked | undefined {
 }
 
 // Double-click a word, or ⌘-click, in the PDF -> source (inverse search).
-container.addEventListener("click", (e) => e.metaKey && syncAt(e));
+container.addEventListener("click", (e) => (onWindows ? e.ctrlKey : e.metaKey) && syncAt(e));
 container.addEventListener("dblclick", (e) => {
-  const clicked = e.metaKey ? undefined : clickedWord();
+  const clicked = e.metaKey || (onWindows && e.ctrlKey) ? undefined : clickedWord();
   if (clicked) syncAt(e, clicked);
 });
 function syncAt(e: MouseEvent, clicked?: Clicked) {

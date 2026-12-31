@@ -1,8 +1,9 @@
 //! Papers on GitHub. The GitHub CLI (gh, downloaded on first use) signs in and keeps the token in the macOS
-//! keychain, so Midad never sees it; git does the rest.
+//! keychain or Windows's Credential Manager, so Midad never sees it; git does the rest.
 
-use crate::free_name;
+use crate::{free_name, sys};
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -22,20 +23,22 @@ type Res<T> = Result<T, String>;
 /// Build leftovers that don't belong on GitHub (built PDFs are added by write_excludes).
 const EXCLUDES: &[&str] = &["*.aux", "*.fls", "*.fdb_latexmk", "*.synctex.gz", "*.blg", "*.bcf", "*.run.xml", "*.midad~", ".DS_Store"];
 
-/// The GitHub CLI release Midad downloads: its folder name (also the zip's name) and checksum.
+/// The GitHub CLI release Midad downloads: the zip's name, its checksum, and the program inside.
 const GH_VERSION: &str = "2.108.0";
-#[cfg(target_arch = "aarch64")]
-const GH: (&str, &str) = ("gh_2.108.0_macOS_arm64", "1d64e18a3b08c9c22109179b4c7e71efee59851afdcf36a67f0dbedbb77dc509");
-#[cfg(not(target_arch = "aarch64"))]
-const GH: (&str, &str) = ("gh_2.108.0_macOS_amd64", "6cbee34b495083414c5d24539741b1cd0628ac96f8ee1007ca205f1a4a3f50c4");
+#[cfg(windows)]
+const GH: (&str, &str, &str) = ("gh_2.108.0_windows_amd64", "fbf16c540c4c167fd0b55da15e52cd62ee47a36bdb54e3092583699eff301ef7", "bin/gh.exe");
+#[cfg(all(not(windows), target_arch = "aarch64"))]
+const GH: (&str, &str, &str) = ("gh_2.108.0_macOS_arm64", "1d64e18a3b08c9c22109179b4c7e71efee59851afdcf36a67f0dbedbb77dc509", "gh_2.108.0_macOS_arm64/bin/gh");
+#[cfg(all(not(windows), not(target_arch = "aarch64")))]
+const GH: (&str, &str, &str) = ("gh_2.108.0_macOS_amd64", "6cbee34b495083414c5d24539741b1cd0628ac96f8ee1007ca205f1a4a3f50c4", "gh_2.108.0_macOS_amd64/bin/gh");
 
 /// Midad's own folder, for tools downloaded on first use. Set at startup.
 pub static DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
 
 /// The user's own gh if there is one, else Midad's copy (which may not be downloaded yet).
 fn gh_path() -> PathBuf {
-    let own = crate::path_dirs().into_iter().map(|d| d.join("gh")).find(|p| p.is_file());
-    own.unwrap_or_else(|| DATA_DIR.get().cloned().unwrap_or_default().join("gh").join(GH.0).join("bin/gh"))
+    let own = crate::path_dirs().into_iter().map(|d| d.join(format!("gh{}", std::env::consts::EXE_SUFFIX))).find(|p| p.is_file());
+    own.unwrap_or_else(|| DATA_DIR.get().cloned().unwrap_or_default().join("gh").join(GH.2))
 }
 
 #[tauri::command]
@@ -60,7 +63,7 @@ pub async fn install(url: &str, sha: &str, dir: &Path) -> Res<()> {
     let result = async {
         let (zip, new) = (tmp.join("tool.zip"), tmp.join("new"));
         download(url, sha, &zip).await?;
-        run(Command::new("/usr/bin/ditto").args(["-x", "-k"]).arg(&zip).arg(&new)).await?;
+        sys::unpack(&zip, &new).await?;
         let _ = fs::remove_dir_all(dir); // an older version
         fs::rename(&new, dir).map_err(|e| e.to_string())
     }
@@ -72,18 +75,20 @@ pub async fn install(url: &str, sha: &str, dir: &Path) -> Res<()> {
 /// Download `url` to `to`, but only if it is exactly the expected file.
 pub async fn download(url: &str, sha: &str, to: &Path) -> Res<()> {
     let part = to.with_extension("part");
-    fs::create_dir_all(to.parent().unwrap()).map_err(|e| e.to_string())?;
-    run(Command::new("/usr/bin/curl")
+    let dir = to.parent().unwrap();
+    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    run(sys::curl()
+        .current_dir(dir) // and only the file's name below: Windows's curl garbles Arabic folder names
         .args(["-sSLf", "--proto", "=https", "--connect-timeout", "20", "--speed-limit", "1000", "--speed-time", "30", "--max-filesize", "100000000", "-o"])
-        .arg(&part)
+        .arg(part.file_name().unwrap())
         .arg(url))
     .await?;
-    keep_if(&part, sha, to).await
+    keep_if(&part, sha, to)
 }
 
-async fn keep_if(part: &Path, sha: &str, to: &Path) -> Res<()> {
-    let sum = run(Command::new("/usr/bin/shasum").args(["-a", "256"]).arg(part)).await?;
-    if sum.trim_start_matches('\\').split(' ').next() != Some(sha) {
+fn keep_if(part: &Path, sha: &str, to: &Path) -> Res<()> {
+    let sum = Sha256::digest(fs::read(part).map_err(|e| e.to_string())?);
+    if format!("{sum:x}") != sha {
         let _ = fs::remove_file(part);
         return Err("the download is damaged or was changed, so it wasn't installed. Try again".into());
     }
@@ -91,7 +96,7 @@ async fn keep_if(part: &Path, sha: &str, to: &Path) -> Res<()> {
 }
 
 fn gh() -> Command {
-    let mut c = Command::new(gh_path());
+    let mut c = sys::program(gh_path());
     if let Ok(p) = std::env::join_paths(crate::path_dirs()) {
         c.env("PATH", p);
     }
@@ -101,7 +106,7 @@ fn gh() -> Command {
 
 pub fn git(dir: &Path) -> Command {
     let mut c = crate::command("git");
-    let gh = gh_path().to_string_lossy().replace('\'', r"'\''");
+    let gh = sys::text(&gh_path()).replace('\'', r"'\''");
     c.current_dir(dir)
         .envs([("GIT_TERMINAL_PROMPT", "0"), ("GIT_EDITOR", "true"), ("LC_ALL", "C")])
         .args(["-c", "core.quotePath=false", "-c", "safe.bareRepository=explicit"])
@@ -114,7 +119,11 @@ pub fn git(dir: &Path) -> Command {
 
 /// Run to the end; stdout, or an error to show the user.
 pub async fn run(c: &mut Command) -> Res<String> {
-    let out = c.stdin(Stdio::null()).kill_on_drop(true).output().await.map_err(|e| e.to_string())?;
+    let out = c.stdin(Stdio::null()).kill_on_drop(true).output().await;
+    let out = out.map_err(|e| match c.as_std().get_program() == "git" && e.kind() == std::io::ErrorKind::NotFound {
+        true => "Midad needs Git. Install Git for Windows from git-scm.com, then open Midad again".into(),
+        false => e.to_string(),
+    })?;
     if out.status.success() {
         return Ok(String::from_utf8_lossy(&out.stdout).trim_end_matches('\n').into());
     }
@@ -469,10 +478,10 @@ mod tests {
         let (part, to) = (top.join("x.part"), top.join("x"));
         fs::create_dir_all(&top).unwrap();
         fs::write(&part, "changed").unwrap();
-        assert!(keep_if(&part, GH.1, &to).await.unwrap_err().contains("damaged"));
+        assert!(keep_if(&part, GH.1, &to).unwrap_err().contains("damaged"));
         assert!(!to.exists() && !part.exists());
         fs::write(&part, "abc").unwrap();
-        keep_if(&part, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", &to).await.unwrap();
+        keep_if(&part, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", &to).unwrap();
         assert!(to.exists());
         fs::remove_dir_all(&top).unwrap();
     }
@@ -483,7 +492,7 @@ mod tests {
         let top = std::env::temp_dir().join(format!("midad-gh-real-{}", std::process::id()));
         let dir = top.join("gh");
         install_gh(&dir).await.unwrap();
-        let v = run(Command::new(dir.join(GH.0).join("bin/gh")).arg("--version")).await.unwrap();
+        let v = run(Command::new(dir.join(GH.2)).arg("--version")).await.unwrap();
         assert!(v.contains(GH_VERSION), "{v}");
         assert!(!top.join("gh.tmp").exists());
         fs::remove_dir_all(&top).unwrap();

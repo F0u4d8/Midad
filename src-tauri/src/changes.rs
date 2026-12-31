@@ -1,9 +1,10 @@
 //! A PDF that marks what changed since an earlier version of the paper, made with latexdiff
 //! (the user's own, or a pinned copy downloaded on first use).
+// ponytail: hidden on Windows, which has no Perl (see menu.rs); ship latexdiff's compiled .exe if people ask.
 
 use crate::{
     github::{download, git, run, DATA_DIR},
-    path_dirs,
+    path_dirs, sys,
     tex::{self, Job},
 };
 use serde::Serialize;
@@ -12,7 +13,7 @@ use std::{
     path::{Path, PathBuf},
 };
 use tauri::{AppHandle, Manager};
-use tokio::{process::Command, sync::oneshot};
+use tokio::sync::oneshot;
 
 // latexdiff 1.4.0
 const URL: &str = "https://raw.githubusercontent.com/ftilmann/latexdiff/57d0ec532c41eb73645804d7f67667336da8bd01/latexdiff";
@@ -115,7 +116,7 @@ async fn changes(script: &Path, tex: &Path, project: Option<&Path>, since: Since
             let _ = fs::remove_dir_all(&out);
             fs::create_dir_all(&out).map_err(err)?;
             run(git(dir).args(["archive", "--format=tar", "-o"]).arg(&tar).arg(id)).await?;
-            run(Command::new("/usr/bin/tar").arg("-xf").arg(&tar).arg("-C").arg(&out)).await?;
+            run(sys::program("/usr/bin/tar").arg("-xf").arg(&tar).arg("-C").arg(&out)).await?;
             let _ = fs::remove_file(&tar);
             let main = out.join(tex.strip_prefix(dir).map_err(|e| e.to_string())?);
             if no_bbl {
@@ -128,7 +129,7 @@ async fn changes(script: &Path, tex: &Path, project: Option<&Path>, since: Since
         return Err(format!("that version has no {}. Compare with an older .tex file instead", tex.file_name().unwrap_or_default().to_string_lossy()));
     }
     let rtl = ["polyglossia", "bidi", "arabxetex", "babel}[arabic", "arabic]{babel}"].iter().any(|p| fs::read(&now.main).is_ok_and(|t| String::from_utf8_lossy(&t).contains(p)));
-    let mut c = Command::new("/usr/bin/perl"); // part of macOS
+    let mut c = sys::program("/usr/bin/perl"); // part of macOS
     if let Ok(p) = std::env::join_paths(path_dirs()) {
         c.env("PATH", p);
     }
@@ -150,7 +151,7 @@ async fn changes(script: &Path, tex: &Path, project: Option<&Path>, since: Since
     Ok(Changes { ok: b.ok, same: false, log: b.log })
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(windows)))]
 mod tests {
     use super::*;
 

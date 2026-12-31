@@ -1,6 +1,7 @@
 // The parts around the editor that work as in VS Code: activity bar, views, bottom panel, search and palette.
 
 import menuSource from "../src-tauri/src/menu.rs?raw";
+import { local, onWindows } from "./platform";
 
 const $ = <T extends HTMLElement>(s: string) => document.querySelector<T>(s)!;
 const side = $("#side");
@@ -36,8 +37,8 @@ export function togglePanel(name: "problems" | "log") {
 type Command = { id: string; title: string; key: string };
 /** The menu's own titles and shortcuts, so the palette can't disagree with it. */
 const commands: Command[] = [...menuSource.matchAll(/i\("([\w-]+)", "([^"]+)", (?:Some\("([^"]+)"\)|None)\)/g)].map(([, id, title, key = ""]) => ({
-  id, title: id.startsWith("template-") ? `New from Template: ${title}` : title.replace(/…$/, ""),
-  key: key.replace("CmdOrCtrl", "⌘").replace("Shift", "⇧").replace("Alt", "⌥").replace(/\+(?=.)/g, ""),
+  id, title: id.startsWith("template-") ? `New from Template: ${title}` : local(title.replace(/…$/, "")),
+  key: onWindows ? key.replace("CmdOrCtrl", "Ctrl") : key.replace("CmdOrCtrl", "⌘").replace("Shift", "⇧").replace("Alt", "⌥").replace(/\+(?=.)/g, ""),
 }));
 
 type Options = {

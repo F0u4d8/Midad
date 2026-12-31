@@ -2,28 +2,29 @@
 
 use crate::{
     github::{install, DATA_DIR},
-    tex,
+    sys, tex,
 };
 use std::{
     fs,
     path::{Path, PathBuf},
 };
 use tauri::{AppHandle, Manager};
-use tokio::process::Command;
 
-/// Pandoc's release: its folder name in the zip, the zip's name and its checksum.
+/// Pandoc's release: the program inside the zip, the zip's name and its checksum.
 const URL: &str = "https://github.com/jgm/pandoc/releases/download/3.15";
-#[cfg(target_arch = "aarch64")]
-const PANDOC: (&str, &str, &str) = ("pandoc-3.15-arm64", "pandoc-3.15-arm64-macOS.zip", "71b87dae3a842e217588afcc2a263562eed7e97c262b15793721d7a687f17903");
-#[cfg(not(target_arch = "aarch64"))]
-const PANDOC: (&str, &str, &str) = ("pandoc-3.15-x86_64", "pandoc-3.15-x86_64-macOS.zip", "90e0c66d00fb4dd2333c11d26498f57093548a68e58a1d0f5ffe874dd8624ca8");
+#[cfg(windows)]
+const PANDOC: (&str, &str, &str) = ("pandoc-3.15/pandoc.exe", "pandoc-3.15-windows-x86_64.zip", "e2a4ef90759932b574f4e4afcf624b7f8b9b14cbba8744e86266a9096d351247");
+#[cfg(all(not(windows), target_arch = "aarch64"))]
+const PANDOC: (&str, &str, &str) = ("pandoc-3.15-arm64/bin/pandoc", "pandoc-3.15-arm64-macOS.zip", "71b87dae3a842e217588afcc2a263562eed7e97c262b15793721d7a687f17903");
+#[cfg(all(not(windows), not(target_arch = "aarch64")))]
+const PANDOC: (&str, &str, &str) = ("pandoc-3.15-x86_64/bin/pandoc", "pandoc-3.15-x86_64-macOS.zip", "90e0c66d00fb4dd2333c11d26498f57093548a68e58a1d0f5ffe874dd8624ca8");
 
 fn folder() -> PathBuf {
     DATA_DIR.get().cloned().unwrap_or_default().join("pandoc")
 }
 
 fn program(dir: &Path) -> PathBuf {
-    dir.join(PANDOC.0).join("bin/pandoc")
+    dir.join(PANDOC.0)
 }
 
 #[tauri::command]
@@ -82,7 +83,7 @@ async fn convert(pandoc: &Path, tex: &Path, project: Option<&Path>, target: &Pat
         None => None,
     });
 
-    let out = Command::new(pandoc)
+    let out = sys::program(pandoc)
         .args(["-f", "latex", "-t", "docx+native_numbering", "--number-sections"])
         .arg("--resource-path").arg(std::env::join_paths(dirs).map_err(|e| e.to_string())?)
         .arg("--lua-filter").arg(&filter)
@@ -187,18 +188,19 @@ mod tests {
         let docx = top.join("out.docx");
         let notes = convert(&pandoc, &p.join("main.tex"), Some(&p), &docx, false, false, &top.join("cache")).await.unwrap();
         assert_eq!(notes, "");
-        let text = run(Command::new(&pandoc).args(["-f", "docx", "-t", "plain", "--wrap=none"]).arg(&docx)).await.unwrap().replace('\u{a0}', " ");
+        let text = run(sys::program(&pandoc).args(["-f", "docx", "-t", "plain", "--wrap=none"]).arg(&docx)).await.unwrap().replace('\u{a0}', " ");
         assert!(text.contains("See [1], Figure 1, Equation (2) and 2."), "{text:?}");
         assert!(text.lines().any(|l| l.trim_end().ends_with("(2)")), "{text:?}");
         assert!(text.contains("References") && text.contains("Efficient cats"), "{text:?}");
-        let list = run(Command::new("/usr/bin/unzip").arg("-Z1").arg(&docx)).await.unwrap();
-        assert!(list.contains(".png"), "{list}");
-        let xml = run(Command::new("/usr/bin/unzip").arg("-p").arg(&docx).arg("word/document.xml")).await.unwrap();
+        let part = |name: &str| std::io::read_to_string(zip::ZipArchive::new(fs::File::open(&docx).unwrap()).unwrap().by_name(name).unwrap()).unwrap();
+        let has_png = zip::ZipArchive::new(fs::File::open(&docx).unwrap()).unwrap().file_names().any(|f| f.unwrap().ends_with(".png"));
+        assert!(has_png);
+        let xml = part("word/document.xml");
         assert!(xml.contains("Cap"), "{xml}");
 
-        write("ar.tex", "\\documentclass{article}\\usepackage{polyglossia}\\setmainlanguage{arabic}\\newfontfamily\\arabicfont[Script=Arabic]{Geeza Pro}\\begin{document}مرحبا\\end{document}");
+        write("ar.tex", "\\documentclass{article}\\usepackage{polyglossia}\\setmainlanguage{arabic}\\newfontfamily\\arabicfont[Script=Arabic]{Amiri}\\begin{document}مرحبا\\end{document}");
         convert(&pandoc, &p.join("ar.tex"), Some(&p), &docx, false, false, &top.join("cache")).await.unwrap();
-        let xml = run(Command::new("/usr/bin/unzip").arg("-p").arg(&docx).arg("word/document.xml")).await.unwrap();
+        let xml = part("word/document.xml");
         assert!(xml.contains("<w:bidi"), "{xml}");
         fs::remove_dir_all(&top).unwrap();
     }

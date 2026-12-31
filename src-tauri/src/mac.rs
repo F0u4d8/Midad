@@ -1,4 +1,4 @@
-//! macOS services: the system spell checker and the Trash.
+//! macOS services: the system spell checker and the Trash. On Windows, the Recycle Bin.
 
 use tauri::AppHandle;
 
@@ -108,7 +108,8 @@ mod imp {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+// ponytail: no spelling yet; Windows has its own checker (ISpellChecker), without Arabic on many PCs.
+#[cfg(windows)]
 mod imp {
     pub fn misspelled(_: &[String], _: &str) -> Vec<String> {
         Vec::new()
@@ -117,8 +118,8 @@ mod imp {
         Vec::new()
     }
     pub fn learn(_: &str) {}
-    pub fn move_to_trash(_: &str) -> Result<(), String> {
-        Err("only supported on macOS".into())
+    pub fn move_to_trash(path: &str) -> Result<(), String> {
+        trash::delete(crate::sys::native(path)).map_err(|e| e.to_string())
     }
 }
 use imp::{guesses, learn, misspelled, move_to_trash};

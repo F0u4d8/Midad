@@ -1,0 +1,13 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "targets": ["nsis"],
+    "fileAssociations": [
+      {
+        "ext": ["tex", "bib", "sty", "cls"],
+        "name": "LaTeX source",
+        "role": "Editor"
+      }
+    ]
+  }
+}

@@ -1,6 +1,6 @@
 //! Running TeX: the bundled Tectonic, or latexmk from an installed TeX Live.
 
-use crate::{atomic_write, path_dirs, stamp};
+use crate::{atomic_write, path_dirs, stamp, sys};
 use serde::Serialize;
 use std::{
     fs,
@@ -10,7 +10,7 @@ use std::{
     time::{Instant, SystemTime},
 };
 use tauri::{Manager, State};
-use tokio::{process::Command, sync::oneshot};
+use tokio::sync::oneshot;
 
 /// Cancels the running build when a new one starts.
 #[derive(Default)]
@@ -63,7 +63,7 @@ fn output_dir(tex: &Path, cache: &Path) -> std::io::Result<PathBuf> {
 
 #[tauri::command]
 pub fn has_texlive() -> bool {
-    path_dirs().iter().any(|d| d.join("latexmk").is_file())
+    path_dirs().iter().any(|d| d.join(format!("latexmk{}", std::env::consts::EXE_SUFFIX)).is_file())
 }
 
 /// latexmk's option for the TeX program a document needs: `% !TEX program = ...` wins.
@@ -138,22 +138,27 @@ pub async fn compile(job: Job<'_>, cache: &Path, cancelled: oneshot::Receiver<()
             false => format!("could not start tectonic: {e}"),
         })?;
     let pid = child.id();
+    let mut done = std::pin::pin!(child.wait_with_output()); // dropped, and so killed, after its children
     tokio::select! {
-        out = child.wait_with_output() => {
+        out = &mut done => {
             let out = out.map_err(|e| e.to_string())?;
             let log = String::from_utf8_lossy(&out.stderr).into_owned() + &String::from_utf8_lossy(&out.stdout);
+            let log = log.replace("\r\n", "\n"); // Windows
             // latexmk reports failure after any TeX error, even when it made the PDF.
             let fresh = || fs::metadata(&pdf).and_then(|m| m.modified()).is_ok_and(|t| t + std::time::Duration::from_secs(1) >= started);
             Ok(Build {
                 ok: out.status.success() || (job.texlive && fresh()),
-                pdf: pdf.to_string_lossy().into_owned(),
+                pdf: sys::text(&pdf),
                 log,
                 ms: start.elapsed().as_millis(),
             })
         }
         _ = cancelled => {
             if let (true, Some(pid)) = (job.texlive, pid) {
-                let _ = Command::new("/bin/kill").args(["-KILL", "--", &format!("-{pid}")]).status().await;
+                let _ = match cfg!(windows) {
+                    true => sys::program(sys::system32("taskkill.exe")).args(["/F", "/T", "/PID", &pid.to_string()]).output().await,
+                    false => sys::program("/bin/kill").args(["-KILL", "--", &format!("-{pid}")]).output().await,
+                };
             }
             Err("cancelled".into())
         }
@@ -220,15 +225,15 @@ pub async fn export(tex: &Path, project: Option<&Path>, texlive: bool, trusted: 
         _ => dir,
     };
     let (mut files, mut outside) = (Vec::new(), Vec::new());
-    let system = ["/Library/TeX", "/usr/local/texlive", "/System", "/Library/Fonts"];
+    let system = ["/Library/TeX", "/usr/local/texlive", "/System", "/Library/Fonts", "C:/Windows"];
     for f in &used {
         if let Ok(rel) = f.strip_prefix(base) {
             let to = stage.join(rel);
             fs::create_dir_all(to.parent().unwrap()).map_err(err)?;
             fs::copy(f, &to).map_err(err)?;
-            files.push(rel.to_string_lossy().into_owned());
+            files.push(sys::text(rel));
         } else if f.extension().is_none_or(|e| e != "cnf") && !system.iter().any(|s| f.starts_with(s)) && !f.components().any(|c| c.as_os_str() == "texmf-dist" || c.as_os_str() == "texmf-var") {
-            outside.push(f.to_string_lossy().into_owned());
+            outside.push(sys::text(f));
         }
     }
     // arXiv and many journals want the finished bibliography, not just the .bib file.
@@ -237,7 +242,7 @@ pub async fn export(tex: &Path, project: Option<&Path>, texlive: bool, trusted: 
     let to = stage.join(bbl.strip_prefix(base).map_err(|e| e.to_string())?);
     if !to.exists() && fs::metadata(&made).is_ok_and(|m| m.len() > 0) {
         fs::copy(&made, &to).map_err(err)?;
-        files.push(to.strip_prefix(&stage).unwrap().to_string_lossy().into_owned());
+        files.push(sys::text(to.strip_prefix(&stage).unwrap()));
     }
     files.sort();
     let main = stage.join(tex.strip_prefix(base).map_err(|e| e.to_string())?);
@@ -262,12 +267,7 @@ pub async fn finish_export(target: String, app: tauri::AppHandle) -> Result<(), 
 
 async fn zip_stage(work: &Path, target: &Path) -> Result<(), String> {
     let zip = work.join("out.zip");
-    // ponytail: macOS's own zip tool, like `unzip` in lib.rs.
-    let out = Command::new("/usr/bin/ditto").args(["-c", "-k", "--norsrc", "--noextattr", "--noacl"])
-        .arg(work.join("stage")).arg(&zip).output().await.map_err(|e| e.to_string())?;
-    if !out.status.success() {
-        return Err(String::from_utf8_lossy(&out.stderr).trim().into());
-    }
+    sys::pack(&work.join("stage"), &zip).await?;
     fs::copy(&zip, target).map(|_| ()).map_err(|e| e.to_string())
 }
 
@@ -356,11 +356,10 @@ mod tests {
         assert!(e.ok, "{}", e.log);
         assert!(e.log.contains("main.tex:1: Undefined control sequence") && e.log.contains("`gone'"), "{}", e.log);
         assert_eq!(e.files, ["shared/note.tex", "src/ch/one.tex", "src/main.bbl", "src/main.tex", "src/my.sty", "src/refs.bib"], "{}", fs::read_to_string(cache.join("export/deps.mk")).unwrap());
-        assert_eq!(e.outside, [dir.join("secret.tex").to_string_lossy()]);
+        assert_eq!(e.outside, [sys::text(&dir.join("secret.tex"))]);
         zip_stage(&cache.join("export"), &dir.join("out.zip")).await.unwrap();
-        let list = std::process::Command::new("/usr/bin/unzip").arg("-Z1").arg(dir.join("out.zip")).output().unwrap();
-        let list = String::from_utf8_lossy(&list.stdout).into_owned();
-        assert!(list.contains("src/ch/one.tex") && !list.contains("unused") && !list.contains("__MACOSX"), "{list}");
+        let list: Vec<_> = zip::ZipArchive::new(fs::File::open(dir.join("out.zip")).unwrap()).unwrap().file_names().map(|f| f.unwrap().into_owned()).collect();
+        assert!(list.iter().any(|f| f == "src/ch/one.tex") && !list.iter().any(|f| f.contains("unused") || f.contains("__MACOSX")), "{list:?}");
 
         if texlive {
             // A normal build keeps the source folder clean, and cancelling stops TeX itself.

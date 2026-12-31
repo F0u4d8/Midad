@@ -1,10 +1,10 @@
-// Run: npm run build && npm run test:ui   (macOS; needs `npx playwright-core install webkit` once)
+// Run: npm run build && npm run test:ui   (on macOS needs `npx playwright-core install webkit` once; on Windows it uses Edge)
 import assert from "node:assert";
-import { execFile, execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import fs from "node:fs";
 import { after, before, describe, test } from "node:test";
-import { launch, start, stop, tool, until } from "./app.mjs";
+import { launch, start, stop, tool, until, WINDOWS, zip } from "./app.mjs";
 
 before(start);
 after(stop);
@@ -131,7 +131,7 @@ describe("Midad UI", { concurrency: 4 }, () => {
   test("opens a zip, a folder and a file handed over by Finder", async (t) => {
     const app = await launch(t, { "launch.tex": DOC, "src/main.tex": DOC, "other/chap.tex": "text\n", "bad.zip": "no" }, { opened: "launch.tex" });
     await app.shows("launch.tex");
-    execFileSync("/usr/bin/ditto", ["-c", "-k", app.at("src"), app.at("paper.zip")]);
+    zip(app.at("src"), app.at("paper.zip"));
     await app.drop("paper.zip");
     await app.shows("paper/main.tex");
     await app.drop("bad.zip");
@@ -621,8 +621,9 @@ describe("Midad UI", { concurrency: 4 }, () => {
 
     await app.page.click(item("parts/two.tex"), { button: "right" });
     await app.contextMenu();
-    app.answers.push("Move to Trash");
-    await app.choose("Move to Trash");
+    const move = WINDOWS ? "Move to Recycle Bin" : "Move to Trash";
+    app.answers.push(move);
+    await app.choose(move);
     await app.shows("p/main.tex");
     await wait(AUTOSAVE);
     assert(!fs.existsSync(app.at("p/parts/two.tex")) && fs.existsSync(app.at("trashed-two.tex")));
