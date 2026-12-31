@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { Extension } from "@codemirror/state";
-import { showDialog, type EditorView } from "@codemirror/view";
+import { EditorView, showDialog } from "@codemirror/view";
 import {
   LSPClient, LSPPlugin, Workspace, type Transport, type WorkspaceFile,
   serverCompletion, hoverTooltips, signatureHelp,
@@ -109,6 +109,14 @@ async function connect() {
   });
 }
 
+/** Send edits soon after typing. The library only does so for completion and hover, so errors stayed on corrected text. */
+let sending = 0;
+const sendEdits = EditorView.updateListener.of((u) => {
+  if (!u.docChanged) return;
+  clearTimeout(sending);
+  sending = window.setTimeout(() => client!.sync(), 500);
+});
+
 /**
  * texlab support for one file; call `start()` first. texlab finds labels, citations
  * and \input files across the project on its own.
@@ -116,7 +124,7 @@ async function connect() {
 export function texlab(path: string, h: Hooks): Extension {
   currentUri = fileUri(path);
   hooks = h;
-  return client!.plugin(currentUri, languageOf(path));
+  return [client!.plugin(currentUri, languageOf(path)), sendEdits];
 }
 
 /**
