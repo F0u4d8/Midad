@@ -25,7 +25,7 @@ end)
 
 | Function | What it does |
 |---|---|
-| `midad.on(event, fn)` | Call `fn(data)` on `"open"` / `"save"` (`{path, text}`) or `"build"` (`{ok, ms, pdf}`). |
+| `midad.on(event, fn)` | Call `fn(data)` on `"open"` / `"save"` (`{path, text}`; no `path` for a new, untitled document) or `"build"` (`{ok, ms, pdf}`). |
 | `midad.command(name, fn, opts?)` | Add `name` to the **Plugins** menu. `opts.key` sets a shortcut (`"CmdOrCtrl+Shift+E"`). `fn(ctx)` gets `{path, text, line, selection = {from, to, text}}`; return a string to replace the selection. |
 | `midad.snippet(trigger, body, detail?)` | Offer `body` in completion when typing `trigger`. Fields: `${1:placeholder}`, `${2}`; Tab moves between them. Multi-line bodies are offered at the start of a line only. |
 | `midad.status(id, text)` | Show `text` in the status bar under `id`; `nil` removes it. |

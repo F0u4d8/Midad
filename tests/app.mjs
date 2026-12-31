@@ -70,6 +70,7 @@ export async function launch(t, files = {}, { tex = false, opened = null } = {})
     answers: [], // buttons for message dialogs; Cancel when empty
     asked: [], // titles of the message dialogs shown
     builds: [],
+    emitted: [], // plugin events
     engines: [], // {texlive, trusted} of each build
     draft: null,
     recent: [],
@@ -178,7 +179,7 @@ export async function launch(t, files = {}, { tex = false, opened = null } = {})
         { trigger: "frac", body: "\\frac{${1}}{${2}}" },
       ],
     }),
-    plugin_emit: () => [],
+    plugin_emit: (args) => (app.emitted.push(args), []),
     create_file({ path: p }) {
       fs.mkdirSync(path.dirname(p), { recursive: true });
       fs.writeFileSync(p, "", { flag: "wx" });

@@ -68,6 +68,7 @@ const setup = [
 const AUTOSAVE_MS = 1000;
 const statusEl = document.querySelector<HTMLElement>("#status")!;
 const logEl = document.querySelector<HTMLElement>("#log")!;
+const noPdfEl = document.querySelector<HTMLElement>("#no-pdf")!;
 const sideEl = document.querySelector<HTMLElement>("#side")!;
 const filesEl = document.querySelector<HTMLElement>("#files")!;
 const outlineEl = document.querySelector<HTMLElement>("#outline")!;
@@ -281,16 +282,32 @@ function show(p: string | null, state: EditorState) {
   soon();
 }
 
-/** File → New: an untitled document (⌘S asks where to save it). */
-async function newFile(text = "") {
+/** Nothing of the paper that was open before may stay beside another one. */
+function clearPreview() {
+  if (pdfPath) void import("./pdf").then((pdf) => { if (!pdfPath) return pdf.clearPdf(); });
+  pdfPath = null;
+  noPdfEl.hidden = false;
+  buildMsg = "";
+  logEl.textContent = "";
+}
+
+/** File → New: an untitled document (⌘S asks where to save it), outside any project unless `inProject`. */
+async function newFile(text = "", inProject = false) {
   if (!(await leave())) return;
   opening++; // a file still loading must not replace this one
+  if (!inProject) {
+    project = root = null;
+    sideEl.hidden = true;
+    filesEl.replaceChildren();
+  }
+  if (!root) clearPreview();
   show(null, EditorState.create({ doc: text, extensions: [extensions, editorTheme()] }));
   dirty = !!text;
   crlf = false;
   stamp = null;
   render();
   view.focus();
+  emit("open", { text });
 }
 
 /** Ask for a file name and write the text there. Null if cancelled or failed. */
@@ -360,6 +377,7 @@ async function openProject(dir: string, file?: string | null, line?: number) {
   dir = dir.replace(/(.)\/+$/, "$1"); // Finder hands over folders as "paper/"; "paper//main.tex" confuses texlab
   try {
     const p = await invoke<Listing>("open_project", { dir });
+    if (project?.dir !== dir) clearPreview();
     project = { dir, files: p.files };
     sideEl.hidden = false;
     renderTree();
@@ -368,7 +386,7 @@ async function openProject(dir: string, file?: string | null, line?: number) {
     const known = file && isInside(file, dir) && p.files.includes(file.slice(dir.length + 1));
     if (known) await openPath(file, line);
     else if (root) await openPath(root);
-    else await newFile();
+    else await newFile("", true);
   } catch (e) {
     error = `Open folder failed: ${e}`;
   }
@@ -380,7 +398,7 @@ async function refreshTree() {
   if (!project) return;
   const { dir } = project;
   const p = await invoke<Listing>("open_project", { dir }).catch(() => null); // folder gone: keep the old list
-  if (!p || project.dir !== dir || p.files.join("\n") === project.files.join("\n")) return;
+  if (!p || project?.dir !== dir || p.files.join("\n") === project.files.join("\n")) return;
   project.files = p.files;
   renderTree();
   render();
@@ -562,7 +580,7 @@ async function trashItem(rel: string) {
     dirty = false;
     path = null;
     if (root) await openPath(root);
-    else await newFile();
+    else await newFile("", true);
   }
   await forget(from, files);
   await refreshTree();
@@ -1301,9 +1319,16 @@ async function build(): Promise<string | null> {
     const where = err && `${err.file}:${err.line}: ${err.message} ${err.token ?? ""}`;
     if (b.ok) {
       const { showPdf, onSyncClick } = await import("./pdf"); // pdf.js loads on first build, not at startup
-      await showPdf(await invoke<ArrayBuffer>("read_bytes", { path: b.pdf }));
+      const data = await invoke<ArrayBuffer>("read_bytes", { path: b.pdf });
+      if (root !== built) return null;
+      await showPdf(data);
       onSyncClick(syncFromPdf);
       pdfPath = b.pdf;
+      if (root !== built) { // switched while the PDF was loading
+        if (!root) clearPreview();
+        return null;
+      }
+      noPdfEl.hidden = true;
       // TeX went on after its errors, so the PDF is there but may be wrong in those places.
       buildMsg = (err ? `Built with ${errors} error${errors > 1 ? "s" : ""}: ${where}` : `Built in ${(b.ms / 1000).toFixed(1)}s`) + (warnings ? ` · ${warnings} warning${warnings > 1 ? "s" : ""}` : "") +
         (missing.length ? ` · Undefined: ${[...new Set(missing.map((m) => `\\${m.kind}{${m.key}}`))].join(", ")}` : "");
@@ -1316,11 +1341,17 @@ async function build(): Promise<string | null> {
     render();
     return b.ok ? b.pdf : null;
   } catch (e) {
-    if (e === "cancelled") return null; // a newer build owns the status now
+    if (e === "cancelled" || root !== built) return null; // a newer build or document owns the status now
     buildMsg = `Build failed: ${e}`;
   }
   render();
   return null;
+}
+
+/** The Build button and ⌘B. Every save builds; an untitled document asks where to go first. */
+function buildNow() {
+  if (!path || dirty) return save(true);
+  return root?.endsWith(".tex") ? build() : flash("Open a .tex document to build a PDF");
 }
 
 function flash(text: string) {
@@ -1404,7 +1435,7 @@ const menuActions: Record<string, () => unknown> = {
   "find-prev": () => findPrevious(view),
   "goto-line": () => gotoLine(view),
   comment: () => toggleComment(view),
-  build: () => (path && dirty ? save(true) : build()), // every save builds
+  build: buildNow,
   "add-doi": () => addCitation(),
   spelling: () => nextMisspelled(view) || flash("No misspelled words"),
   "other-language": () => (otherLanguage(view), view.focus()),
@@ -1474,6 +1505,7 @@ function refreshDiagnostics() {
   view.dispatch(setDiagnostics(view.state, [...fromBuild, ...fromLsp]));
 }
 
+document.querySelector("#build")!.addEventListener("click", () => (view.focus(), void buildNow()));
 statusEl.addEventListener("click", () => (logEl.hidden = !logEl.hidden));
 
 // macOS would "correct" what is typed in one-line boxes (Replace, Rename, Add Citation): label -> Label.
@@ -1536,7 +1568,7 @@ async function boot() {
       view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: d.text } });
     } else {
       error = "";
-      await newFile(d.text);
+      await newFile(d.text, true);
     }
     flash("Recovered text that wasn't saved");
   }

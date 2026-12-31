@@ -1,6 +1,6 @@
 [package]
 name = "midad"
-version = "0.3.1"
+version = "0.3.2"
 description = "A light, fast LaTeX editor"
 authors = ["Midad contributors"]
 license = "MIT"

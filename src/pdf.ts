@@ -184,6 +184,16 @@ export function reveal(s: Spot) {
   setTimeout(() => flash.remove(), 1500);
 }
 
+/** Take the PDF away: another paper is open now. */
+export async function clearPdf() {
+  closeFind();
+  viewer.setDocument(null as never); // its types leave out null, which it accepts
+  linkService.setDocument(null);
+  const old = current;
+  current = null;
+  await old?.destroy();
+}
+
 /** Show a (re)built PDF, keeping zoom and scroll position. */
 export async function showPdf(data: ArrayBuffer) {
   const task = getDocument({ data });
