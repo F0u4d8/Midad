@@ -29,6 +29,8 @@ case "$triple" in
   *) exe= zip=tar.gz ;;
 esac
 
+if command -v sha256sum >/dev/null; then sha256=sha256sum; else sha256="shasum -a 256"; fi
+
 dir="$(cd "$(dirname "$0")/.." && pwd)/src-tauri/binaries"
 mkdir -p "$dir"
 tmp=$(mktemp -d)
@@ -41,7 +43,7 @@ fetch() { # <name> <url> <sha256>
   fi
   echo "$1: downloading $2"
   curl -fsSL --retry 3 "$2" -o "$tmp/$1.$zip"
-  echo "$3  $tmp/$1.$zip" | shasum -a 256 -c - >/dev/null || { echo "$1: checksum mismatch, refusing" >&2; exit 1; }
+  echo "$3  $tmp/$1.$zip" | $sha256 -c - >/dev/null || { echo "$1: checksum mismatch, refusing" >&2; exit 1; }
   case "$zip" in
     zip) unzip -q "$tmp/$1.zip" "$1$exe" -d "$tmp" ;;
     *) tar -xzf "$tmp/$1.$zip" -C "$tmp" "$1" ;;
