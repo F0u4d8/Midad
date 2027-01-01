@@ -23,10 +23,18 @@ fs.writeFileSync(path.join(dir, "ch/فصل.tex"), "% !TEX root = ../main.tex\nSe
 
 const app = spawn(exe, [path.join(dir, "main.tex")], { env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9222" } });
 let browser;
+app.stderr.on("data", (d) => console.log(`midad: ${d}`));
+app.on("exit", (code) => console.log(`midad ended: ${code}`));
+const screenshot = (name) => powershell(`Add-Type -AssemblyName System.Windows.Forms, System.Drawing; $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $i = New-Object Drawing.Bitmap $b.Width, $b.Height; [Drawing.Graphics]::FromImage($i).CopyFromScreen(0, 0, 0, 0, $i.Size); $i.Save('${path.join(shots, name)}')`);
+let why;
 await until("Midad's window", async () => {
-  browser ??= await chromium.connectOverCDP("http://127.0.0.1:9222").catch(() => undefined);
+  browser ??= await chromium.connectOverCDP("http://127.0.0.1:9222").catch((e) => void (why = e));
   return !!browser?.contexts()[0]?.pages()[0];
-}, 60_000);
+}, 60_000).catch((e) => {
+  screenshot("start.png");
+  console.log(why, powershell("Get-Process midad, msedgewebview2 -ErrorAction SilentlyContinue | Format-Table Id, ProcessName, MainWindowTitle; (Get-CimInstance Win32_Process -Filter \"Name = 'msedgewebview2.exe'\").CommandLine; netstat -ano | Select-String 9222"));
+  throw e;
+});
 const page = browser.contexts()[0].pages()[0];
 const failures = [];
 /** One check; the rest still run if it fails. */
@@ -62,7 +70,6 @@ await check("texlab answers", async () => {
   await page.keyboard.press("Escape");
 });
 await check("a click in the PDF leads to the text", async () => {
-  await page.click("#problems", { trial: true }).catch(() => {});
   await page.locator("#pdf .textLayer span").first().dblclick();
   await until("main.tex open", async () => /main\.tex$/.test(await page.getAttribute("#crumbs", "title")) || (await page.getAttribute("#crumbs", "title")));
 });
@@ -85,7 +92,7 @@ await check("a file opened from File Explorer goes to the open window", async ()
   execFileSync(exe, [path.join(dir, "other.tex")], { timeout: 20_000 }); // ends at once: Midad is running
   await until("other.tex open", async () => /other\.tex$/.test(await page.getAttribute("#crumbs", "title")) || (await page.getAttribute("#crumbs", "title")));
 });
-powershell(`Add-Type -AssemblyName System.Windows.Forms, System.Drawing; $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $i = New-Object Drawing.Bitmap $b.Width, $b.Height; [Drawing.Graphics]::FromImage($i).CopyFromScreen(0, 0, 0, 0, $i.Size); $i.Save('${path.join(shots, "screen.png")}')`);
+screenshot("screen.png");
 await check("closing the window ends Midad", async () => {
   press("%{F4}");
   await until("ended", () => app.exitCode !== null);

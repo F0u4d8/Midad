@@ -106,6 +106,9 @@ fn gh() -> Command {
 
 pub fn git(dir: &Path) -> Command {
     let mut c = crate::command("git");
+    if cfg!(windows) {
+        c.args(["-c", "core.autocrlf=input"]); // or Git changes the line endings of files it downloads
+    }
     let gh = sys::text(&gh_path()).replace('\'', r"'\''");
     c.current_dir(dir)
         .envs([("GIT_TERMINAL_PROMPT", "0"), ("GIT_EDITOR", "true"), ("LC_ALL", "C")])

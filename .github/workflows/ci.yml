@@ -72,7 +72,7 @@ jobs:
         id: tools
       - run: npm test
       - run: npm run build
-      - run: cargo test --locked -- --include-ignored # with the real GitHub CLI and Pandoc
+      - run: cargo test --locked -- --include-ignored --test-threads=1 # Windows can't share Tectonic's first-run files
         working-directory: src-tauri
       - run: npm run test:ui # in Edge, the engine Midad uses on Windows
         if: ${{ !cancelled() && steps.tools.outcome == 'success' }}

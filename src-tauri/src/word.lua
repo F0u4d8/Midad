@@ -2,7 +2,7 @@
 
 -- The numbers TeX gave: \newlabel{key}{{number}{page}...}
 local numbers = {}
-local file = io.open(os.getenv("MIDAD_LABELS") or "")
+local file = io.open("midad-labels.aux") -- only names without folders here: on Windows, Lua can't open Arabic ones
 if file then
   for key, value in file:read("a"):gmatch("\\newlabel(%b{})(%b{})") do
     local number = value:sub(2, -2):match("^%b{}")
@@ -47,11 +47,15 @@ local function image(el)
       local name = el.src .. ext
       if data:sub(1, 5) == "%PDF-" then
         name, mime = name .. ".png", "image/png"
-        data = pandoc.system.with_temporary_directory("midad", function(dir)
+        data = pandoc.system.with_temporary_directory(".", "midad", function(dir)
           local out = assert(io.open(dir .. "/a.pdf", "wb"))
           out:write(data)
           out:close()
-          pandoc.pipe("/usr/bin/sips", { "-s", "format", "png", "-Z", "2000", dir .. "/a.pdf", "--out", dir .. "/a.png" }, "")
+          if pandoc.system.os == "mingw32" then
+            pandoc.pipe("powershell.exe", { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", "midad-pdf-to-png.ps1", dir .. "/a.pdf", dir .. "/a.png" }, "")
+          else
+            pandoc.pipe("/usr/bin/sips", { "-s", "format", "png", "-Z", "2000", dir .. "/a.pdf", "--out", dir .. "/a.png" }, "")
+          end
           local png = assert(io.open(dir .. "/a.png", "rb"))
           local bytes = png:read("a")
           png:close()

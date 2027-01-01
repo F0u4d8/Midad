@@ -67,9 +67,12 @@ async fn convert(pandoc: &Path, tex: &Path, project: Option<&Path>, target: &Pat
     let mut built = Vec::new();
     walk(&work.join("out"), &mut built);
     let aux: String = built.iter().filter(|f| is(f, "aux")).filter_map(|f| fs::read(f).ok()).map(|t| String::from_utf8_lossy(&t).into_owned()).collect();
-    let (labels, filter, docx) = (work.join("labels.aux"), work.join("word.lua"), work.join("paper.docx"));
+    let (labels, filter, docx) = (main_dir.join("midad-labels.aux"), work.join("word.lua"), work.join("paper.docx"));
     fs::write(&labels, aux).map_err(err)?;
     fs::write(&filter, include_str!("word.lua")).map_err(err)?;
+    if cfg!(windows) {
+        fs::write(main_dir.join("midad-pdf-to-png.ps1"), include_str!("pdf-to-png.ps1")).map_err(err)?;
+    }
 
     let source: String = files.iter().filter(|f| is(f, "tex")).filter_map(|f| fs::read(f).ok()).map(|t| String::from_utf8_lossy(&t).into_owned() + "\n").collect();
     // The journal's own style, if its .csl file is beside the paper; else the closest to the paper's.
@@ -92,7 +95,6 @@ async fn convert(pandoc: &Path, tex: &Path, project: Option<&Path>, target: &Pat
         .arg("-o").arg(&docx)
         .arg(&paper.main)
         .current_dir(main_dir)
-        .env("MIDAD_LABELS", &labels)
         .stdin(std::process::Stdio::null())
         .kill_on_drop(true)
         .output().await.map_err(|e| format!("could not start Pandoc: {e}"))?;

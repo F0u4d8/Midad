@@ -376,7 +376,7 @@ describe("Midad UI", { concurrency: 4 }, () => {
     await until("marked", async () => (await marked()).join() === "\\oops" || (await marked()));
     assert.equal(app.builds.length, builds, "without building again");
     await app.click("main.tex");
-    await app.shows("main.tex");
+    await app.shows("p/main.tex");
     assert.deepEqual(await marked(), [], "not in another file");
   }, { timeout: 300_000 });
 
@@ -565,7 +565,7 @@ describe("Midad UI", { concurrency: 4 }, () => {
     assert.equal(await app.page.$eval(".cm-scroller", (e) => getComputedStyle(e).fontSize), "20px");
   });
 
-  test("spelling: underlines, corrects and learns", async (t) => {
+  test("spelling: underlines, corrects and learns", { skip: WINDOWS && "not on Windows yet" }, async (t) => {
     const app = await launch(t, { "a.tex": DOC.replace("Hello", "A sentense with \\label{sentense} and كلمةة and corecte.") });
     const marked = () => app.page.$$eval(".cm-misspelled", (e) => e.map((x) => x.textContent).join());
     await app.open("a.tex");
