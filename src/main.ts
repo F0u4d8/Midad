@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { message, open, save as saveDialog } from "@tauri-apps/plugin-dialog";
+import { message } from "@tauri-apps/plugin-dialog";
 import { Compartment, EditorState } from "@codemirror/state";
 import { listen } from "@tauri-apps/api/event";
 import {
@@ -22,7 +22,7 @@ import { bidiLines, flipLine, otherLanguage } from "./bidi";
 import { addEntry, bibFiles, cleanDoi } from "./cite";
 import { checkPaper, citedIn, codeOf, type Issue, type Source } from "./check";
 import { explain, isFile, parseLog, undefinedKeys, type Problem } from "./diagnostics";
-import { ask, askLimits, contextMenu, pick, type Item } from "./dialogs";
+import { ask, askLimits, contextMenu, pick, type Item, open, save as saveDialog } from "./dialogs";
 import { formulaPreview, setPreamble } from "./formula";
 import * as github from "./github";
 import { figure, graphicxAt, imageStem, isImage, table } from "./insert";
@@ -33,7 +33,9 @@ import { inVerbatim, noteLine, notesIn } from "./notes";
 import { outline } from "./outline";
 import type { Spot } from "./pdf";
 import type { LspDiagnostic } from "./lsp";
-import { isInside, magicRoot, resolveFrom } from "./paths";
+import { isInside, magicRoot, resolveFrom, slashes } from "./paths";
+import { local, missing, onWindows } from "./platform";
+import { isBrowserKey, isShortcut } from "./shortcuts";
 import { emitPlugin, pluginSnippets, runPluginCommand, startPlugins } from "./plugins";
 import { doisOf, guessTitle, isAbout } from "./paper";
 import { fromCrossref, fromOpenAlex, fromZotero, merge, type Paper } from "./search";
@@ -43,7 +45,7 @@ import { openSettings, settings, store, stored } from "./settings";
 import "./split";
 import { checkSpelling, nextMisspelled, spelling } from "./spell";
 import { dark, light } from "./theme";
-import { showSide, startWorkbench, togglePanel } from "./workbench";
+import { commands, showSide, startWorkbench, togglePanel } from "./workbench";
 
 // "./templates/thesis.tex" -> text; File → New from Template opens it with the id "template-thesis".
 const templates = import.meta.glob<string>("./templates/*.tex", { query: "?raw", import: "default", eager: true });
@@ -250,7 +252,7 @@ function render() {
   document.title = `${dirty ? "● " : ""}${name} — Midad`;
   const builds = path && root && root !== path ? `builds ${baseName(root)}` : "";
   statusEl.textContent = error ||
-    [path ? "" : "⌘S to choose where to save", builds, buildMsg, ...pluginStatus.values(), notice].filter(Boolean).join("  ·  ");
+    [path ? "" : local("⌘S to choose where to save"), builds, buildMsg, ...pluginStatus.values(), notice].filter(Boolean).join("  ·  ");
   statusEl.classList.toggle("error", !!error);
   for (const b of filesEl.querySelectorAll<HTMLElement>("button")) {
     b.classList.toggle("current", `${project?.dir}/${b.dataset.path}` === path);
@@ -644,8 +646,9 @@ async function trashItem(rel: string) {
   const { dir } = project;
   const files = project.files.map((f) => `${dir}/${f}`);
   const from = `${dir}/${rel}`;
-  const choice = await message(`Move “${rel}” to the Trash?`, { title: "Move to Trash", kind: "warning", buttons: { ok: "Move to Trash", cancel: "Cancel" } });
-  if (choice !== "Move to Trash") return;
+  const move = local("Move to Trash");
+  const choice = await message(local(`Move “${rel}” to the Trash?`), { title: move, kind: "warning", buttons: { ok: move, cancel: "Cancel" } });
+  if (choice !== move) return;
   const gone = (p: string | null) => p === from || (!!p && isInside(p, from));
   if (gone(path)) clearTimeout(timer); // an autosave would bring the file back
   await writing;
@@ -1433,7 +1436,7 @@ function buildNow() {
 }
 
 function flash(text: string) {
-  notice = text;
+  notice = local(text);
   clearTimeout(noticeTimer);
   noticeTimer = setTimeout(() => ((notice = ""), render()), 5000);
   render();
@@ -1541,11 +1544,13 @@ const menuActions: Record<string, () => unknown> = {
   "zoom-out": () => zoom(1 / 1.1),
   "zoom-fit": () => zoom("fit"),
 };
+/** Menu shortcuts, and the plugins' once they have loaded: [menu item, key]. */
+const shortcuts = commands.filter((c) => c.shortcut && !missing(c.id)).map((c) => [c.id, c.shortcut]);
 const runMenu = (id: string) => void (document.querySelector("dialog[open]") || menuActions[id]?.()); // a dialog comes first
 listen<string>("menu", (e) => runMenu(e.payload));
 const palette = startWorkbench({
   run: runMenu,
-  has: (id) => id in menuActions && id !== "palette",
+  has: (id) => id in menuActions && id !== "palette" && !missing(id),
   files: () => project?.files ?? [],
   open: (f, line) => openFromProject(f, line),
   read: (f) => (project ? readText(`${project.dir}/${f}`) : Promise.resolve(null)),
@@ -1559,6 +1564,7 @@ startPlugins({
   status: (id, text) => (text ? pluginStatus.set(id, text) : pluginStatus.delete(id), render()),
   notify: flash,
   command: runCommand,
+  shortcut: (id, key) => shortcuts.push([id, key]),
 }).then((errors) => errors.length && flash(errors.join("; ")));
 
 const LSP_SEVERITY = ["error", "error", "warning", "info", "hint"] as const;
@@ -1630,6 +1636,24 @@ document.addEventListener("focusin", ({ target }) => {
   target.setAttribute("autocapitalize", "off");
 });
 
+if (onWindows) {
+  // WebView2 keeps key presses from the menu: hand it those it has a shortcut for.
+  window.addEventListener("keydown", (e) => {
+    const typing = e.getModifierState("AltGraph"); // AltGr counts as Ctrl+Alt
+    const id = typing || document.querySelector("dialog[open]") ? undefined : shortcuts.find(([, key]) => isShortcut(e, key))?.[0];
+    if (!id && !isBrowserKey(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (id) void invoke("menu_key", { id });
+  }, true);
+  for (const el of document.querySelectorAll<HTMLElement>("[title], small")) {
+    if (el.title) el.title = local(el.title);
+    if (el.ariaLabel) el.ariaLabel = local(el.ariaLabel);
+    if (el.localName === "small") el.textContent = local(el.textContent!);
+  }
+  for (const el of document.querySelectorAll<HTMLElement>("[data-command='changes'], #spell-languages")) el.hidden = true;
+}
+
 // Closing or quitting (⌘Q comes here too): save, or ask about text that can't be saved.
 getCurrentWindow().onCloseRequested(async (e) => {
   if (!(await leave())) return e.preventDefault();
@@ -1639,7 +1663,7 @@ getCurrentWindow().onCloseRequested(async (e) => {
 });
 getCurrentWindow().onDragDropEvent(({ payload }) => {
   if (payload.type !== "drop" || !payload.paths[0] || document.querySelector("dialog[open]")) return;
-  dropped(payload.paths).catch((e) => flash(`Couldn't use the dropped file: ${e instanceof Error ? e.message : e}`));
+  dropped(payload.paths.map(slashes)).catch((e) => flash(`Couldn't use the dropped file: ${e instanceof Error ? e.message : e}`));
 });
 // Opened from Finder or the command line, before or while Midad runs.
 const takeOpened = async () => {

@@ -1,6 +1,6 @@
 [package]
 name = "midad"
-version = "0.4.1"
+version = "0.5.0"
 description = "A light, fast LaTeX editor"
 authors = ["Midad contributors"]
 license = "MIT"
@@ -27,13 +27,20 @@ tokio = { version = "1.54.1", features = ["process", "macros", "sync", "io-util"
 flate2 = "1.1.11"
 mlua = { version = "0.12.3", features = ["lua54", "vendored", "send", "serialize"] }
 tauri-plugin-opener = "2"
+sha2 = "0.10"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["time"] }
+zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSSpellChecker"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSError", "NSFileManager", "NSRange", "NSString", "NSURL"] }
+
+[target."cfg(windows)".dependencies]
+tauri-plugin-single-instance = "2.5.5"
+trash = "5.4.2"
+zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

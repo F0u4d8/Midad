@@ -1,10 +1,22 @@
-const toUrl = (abs: string) => "file://" + abs.split("/").map(encodeURIComponent).join("/");
+// Windows paths are written with "/" everywhere in Midad: "C:/paper/main.tex".
+const DRIVE = /^[a-z]:/i;
+
+/** A path as Windows's dialogs give it ("C:\\paper", "\\\\server\\paper"), with "/". Others stay as they are. */
+export const slashes = (path: string) => (/^([a-z]:|\\)\\/i.test(path) ? path.replace(/\\/g, "/") : path);
+
+export function toUrl(abs: string): string {
+  const drive = DRIVE.exec(abs)?.[0] ?? "";
+  return `file://${drive && `/${drive}`}${abs.slice(drive.length).split("/").map(encodeURIComponent).join("/")}`;
+}
+
+export const fromUrl = (url: string) =>
+  decodeURIComponent(new URL(url).pathname).replace(/^\/([a-z]:)/i, (_, drive: string) => drive.toUpperCase());
 
 /** Resolve `rel` (e.g. "../main.tex") against the folder of file `from`, using the platform URL resolver. */
 export function resolveFrom(from: string, rel: string): string {
-  if (rel.startsWith("/")) return rel;
+  if (rel.startsWith("/") || DRIVE.test(rel)) return slashes(rel);
   const dir = from.slice(0, from.lastIndexOf("/") + 1);
-  return decodeURIComponent(new URL(rel.split("/").map(encodeURIComponent).join("/"), toUrl(dir)).pathname);
+  return fromUrl(new URL(rel.split("/").map(encodeURIComponent).join("/"), toUrl(dir)).href);
 }
 
 /** `% !TEX root = main.tex` (TeXShop / VS Code convention): the document this file belongs to. */

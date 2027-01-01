@@ -6,6 +6,7 @@ import {
   LSPClient, LSPPlugin, Workspace, type Transport, type WorkspaceFile,
   serverCompletion, hoverTooltips, signatureHelp,
 } from "@codemirror/lsp-client";
+import { fromUrl, toUrl } from "./paths";
 import { applyRename, toChanges, type Pos, type TextEdit } from "./edits";
 
 export type LspDiagnostic = {
@@ -23,11 +24,9 @@ let client: LSPClient | null = null;
 let currentUri = "";
 let hooks: Hooks;
 
-const fileUri = (path: string) => "file://" + path.split("/").map(encodeURIComponent).join("/");
 const languageOf = (path: string) => (path.endsWith(".bib") ? "bibtex" : "latex");
-const uriPath = (uri: string) => decodeURIComponent(new URL(uri).pathname);
 // texlab may percent-encode differently (e.g. ",", "@", Arabic), so compare decoded.
-const sameUri = (a: string, b: string) => decodeURIComponent(a) === decodeURIComponent(b);
+const sameUri = (a: string, b: string) => fromUrl(a) === fromUrl(b);
 
 /**
  * The library's default workspace, plus `displayFile` so jumps into other files
@@ -69,7 +68,7 @@ class EditorWorkspace extends Workspace {
   }
 
   displayFile(uri: string) {
-    return hooks.display(uriPath(uri));
+    return hooks.display(fromUrl(uri));
   }
 }
 
@@ -122,7 +121,7 @@ const sendEdits = EditorView.updateListener.of((u) => {
  * and \input files across the project on its own.
  */
 export function texlab(path: string, h: Hooks): Extension {
-  currentUri = fileUri(path);
+  currentUri = toUrl(path);
   hooks = h;
   return [client!.plugin(currentUri, languageOf(path)), sendEdits];
 }
@@ -132,7 +131,7 @@ export function texlab(path: string, h: Hooks): Extension {
  * disk changes to files that were open before; reopening hands it the text.
  */
 export function changedOnDisk(path: string, text: string) {
-  const uri = fileUri(path);
+  const uri = toUrl(path);
   client?.notification("textDocument/didOpen", { textDocument: { uri, languageId: languageOf(path), version: 0, text } });
   client?.notification("textDocument/didClose", { textDocument: { uri } });
 }
@@ -179,7 +178,7 @@ export async function rename(view: EditorView): Promise<string | null> {
       if (applyRename(doc.toString(), edits, old) === null) return stale;
       continue;
     }
-    const path = uriPath(uri);
+    const path = fromUrl(uri);
     const { text, stamp } = await invoke<{ text: string | null; stamp: string }>("read_file", { path });
     const contents = text === null ? null : applyRename(text, edits, old);
     if (contents === null) return stale;

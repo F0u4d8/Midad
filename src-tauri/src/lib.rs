@@ -6,6 +6,7 @@ mod mac;
 mod menu;
 mod plugins;
 mod synctex;
+mod sys;
 mod tex;
 mod word;
 
@@ -96,7 +97,7 @@ const MAX_FILES: usize = 2000;
 
 #[tauri::command]
 fn open_project(dir: String) -> Result<Project, String> {
-    let dir = Path::new(&dir);
+    let dir = &Path::new(&dir).join(""); // on Windows "E:" alone isn't the drive's top folder
     let mut files = Vec::new();
     collect(dir, dir, &mut files).map_err(|e| e.to_string())?;
     files.sort();
@@ -133,15 +134,11 @@ async fn unzip(path: String) -> Result<String, String> {
     fs::create_dir(&tmp).map_err(|e| format!("can't extract into {}: {e}", parent.display()))?;
     let result = extract(zip, &tmp, parent, &name).await;
     let _ = fs::remove_dir_all(&tmp); // ours: create_dir fails if it already existed
-    result.map(|p| p.to_string_lossy().into_owned())
+    result.map(|p| sys::text(&p))
 }
 
 async fn extract(zip: &Path, tmp: &Path, parent: &Path, name: &str) -> Result<PathBuf, String> {
-    // ponytail: macOS's own extractor (handles Arabic names); Midad only ships for macOS so far.
-    let out = Command::new("/usr/bin/ditto").args(["-x", "-k"]).arg(zip).arg(tmp).output().await.map_err(|e| e.to_string())?;
-    if !out.status.success() {
-        return Err(format!("not a readable zip file: {}", String::from_utf8_lossy(&out.stderr).trim()));
-    }
+    sys::unpack(zip, tmp).await.map_err(|e| format!("not a readable zip file: {e}"))?;
     let _ = fs::remove_dir_all(tmp.join("__MACOSX"));
     drop_links(tmp).map_err(|e| e.to_string())?;
     let entries: Vec<_> = fs::read_dir(tmp).map_err(|e| e.to_string())?.flatten().filter(|e| e.file_name() != ".DS_Store").collect();
@@ -217,10 +214,16 @@ fn create_file(path: String) -> Result<(), String> {
 /// Rename a file or folder. Never replaces another one.
 #[tauri::command]
 fn rename_path(from: String, to: String) -> Result<(), String> {
-    use std::os::unix::fs::MetadataExt;
-    let id = |p: &str| fs::symlink_metadata(p).ok().map(|m| (m.dev(), m.ino()));
     // The same file under both names: only upper/lower case differs.
-    if id(&to).is_some() && id(&to) != id(&from) {
+    #[cfg(unix)]
+    let same = {
+        use std::os::unix::fs::MetadataExt;
+        let id = |p: &str| fs::symlink_metadata(p).ok().map(|m| (m.dev(), m.ino()));
+        id(&to) == id(&from)
+    };
+    #[cfg(windows)]
+    let same = to.to_lowercase() == from.to_lowercase();
+    if fs::symlink_metadata(&to).is_ok() && !same {
         return Err("a file with that name already exists".into());
     }
     fs::rename(from, to).map_err(|e| e.to_string())
@@ -229,11 +232,10 @@ fn rename_path(from: String, to: String) -> Result<(), String> {
 /// BibTeX entry for a DOI, from doi.org.
 #[tauri::command]
 async fn fetch_bibtex(doi: String) -> Result<String, String> {
-    // ponytail: macOS's curl instead of an HTTP library.
-    let out = Command::new("/usr/bin/curl")
+    let out = sys::curl()
         .args(["-sSLfg", "--proto", "=https", "--max-time", "20", "--max-filesize", "1000000"])
         .args(["-H", "Accept: application/x-bibtex", "--"])
-        .arg(doi_url(&doi))
+        .arg(format!("https://doi.org/{}", encode(&doi, "/")))
         .output()
         .await
         .map_err(|e| e.to_string())?;
@@ -269,10 +271,10 @@ async fn lookup_arxiv(ids: Vec<String>) -> Result<String, String> {
 
 /// GET `url` with one more parameter (`name=value`, encoded here).
 async fn ask(name: &str, url: &str, param: &str) -> Result<String, String> {
-    let out = Command::new("/usr/bin/curl")
-        .args(["-sSLfgG", "--proto", "=https", "--max-time", "20", "--max-filesize", "5000000", "--data-urlencode"])
-        .arg(param)
-        .arg(url)
+    let (key, value) = param.split_once('=').unwrap_or((param, ""));
+    let out = sys::curl()
+        .args(["-sSLfg", "--proto", "=https", "--max-time", "20", "--max-filesize", "5000000"])
+        .arg(format!("{url}&{key}={}", encode(value, "")))
         .output()
         .await
         .map_err(|e| e.to_string())?;
@@ -291,11 +293,10 @@ async fn search_zotero(query: String) -> Result<Option<String>, String> {
 }
 
 async fn zotero(query: &str, port: u16) -> Result<Option<String>, String> {
-    let out = Command::new("/usr/bin/curl")
+    let out = sys::curl()
         // It answers in milliseconds, but never answers a request that came while it was starting: ask again.
-        .args(["-sSfgG", "--noproxy", "*", "--proto", "=http", "--max-time", "4", "--retry", "1", "--data-urlencode"])
-        .arg(format!("q={query}"))
-        .arg(format!("http://127.0.0.1:{port}/api/users/0/items/top?limit=10&include=data,bibtex"))
+        .args(["-sSfg", "--noproxy", "*", "--proto", "=http", "--max-time", "4", "--retry", "1"])
+        .arg(format!("http://127.0.0.1:{port}/api/users/0/items/top?limit=10&include=data,bibtex&q={}", encode(query, "")))
         .output()
         .await
         .map_err(|e| e.to_string())?;
@@ -318,15 +319,17 @@ fn curl_error(site: &str, code: Option<i32>, stderr: &str) -> String {
     }
 }
 
-fn doi_url(doi: &str) -> String {
-    let mut url = String::from("https://doi.org/");
-    for b in doi.bytes() {
+/// Percent-encode for a URL, except the characters in `keep`. (Windows's curl can't: it garbles Arabic arguments.)
+fn encode(text: &str, keep: &str) -> String {
+    let mut out = String::new();
+    for b in text.bytes() {
         match b {
-            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'/' | b'.' | b'-' | b'_' | b'~' => url.push(b as char),
-            _ => url += &format!("%{b:02X}"),
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'.' | b'-' | b'_' | b'~' => out.push(b as char),
+            _ if keep.as_bytes().contains(&b) => out.push(b as char),
+            _ => out += &format!("%{b:02X}"),
         }
     }
-    url
+    out
 }
 
 /// Files handed to Midad by Finder or the command line, until the frontend asks for them.
@@ -353,7 +356,7 @@ fn collect(base: &Path, dir: &Path, out: &mut Vec<String>) -> std::io::Result<()
         } else if path.extension().is_some_and(|e| PROJECT_EXTS.iter().any(|x| e.eq_ignore_ascii_case(x)))
             && !(path.extension().is_some_and(|e| e == "pdf") && path.with_extension("tex").exists()) // a built document
         {
-            out.push(path.strip_prefix(base).unwrap().to_string_lossy().into_owned());
+            out.push(sys::text(path.strip_prefix(base).unwrap()));
         }
     }
     Ok(())
@@ -368,7 +371,9 @@ pub fn tool(name: &str) -> PathBuf {
     #[cfg(test)] // tests run from another folder: use the fetched binaries
     let beside = beside.filter(|p| p.is_file()).or_else(|| {
         let dir = fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/binaries")).ok()?;
-        dir.flatten().map(|e| e.path()).find(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with(&format!("{name}-{}", std::env::consts::ARCH))))
+        dir.flatten().map(|e| e.path()).find(|p| {
+            p.extension().is_none_or(|e| e != "sha256") && p.file_name().is_some_and(|n| n.to_string_lossy().starts_with(&format!("{name}-{}", std::env::consts::ARCH)))
+        })
     });
     beside
         .into_iter()
@@ -387,7 +392,7 @@ pub fn path_dirs() -> Vec<PathBuf> {
 /// A bundled helper with a usable PATH, so it finds its own helpers (biber, latexindent)
 /// even when Midad was opened from Finder.
 pub fn command(name: &str) -> Command {
-    let mut c = Command::new(tool(name));
+    let mut c = sys::program(tool(name));
     if let Ok(p) = std::env::join_paths(path_dirs()) {
         c.env("PATH", p);
     }
@@ -426,7 +431,7 @@ struct Edit {
 #[tauri::command]
 fn synctex_edit(pdf: String, page: u32, x: f64, y: f64, cache: State<'_, SyncCache>) -> Result<Option<Edit>, String> {
     Ok(load_synctex(&pdf, &cache)?.edit(page, x, y).map(|(file, line)| Edit {
-        file: file.canonicalize().unwrap_or(file).to_string_lossy().into_owned(),
+        file: sys::text(&file.canonicalize().unwrap_or(file)),
         line,
     }))
 }
@@ -455,13 +460,26 @@ async fn plugin_run(name: String, ctx: serde_json::Value, plugins: State<'_, plu
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // Windows starts Midad again for every file opened from File Explorer: hand the file to the open window.
+    #[cfg(windows)]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+        if let Some(p) = args.get(1).and_then(|a| Path::new(&cwd).join(a).canonicalize().ok()) {
+            *app.state::<Opened>().0.lock().unwrap() = Some(sys::text(&p));
+            let _ = app.emit("opened", ());
+        }
+        if let Some(w) = app.get_webview_window("main") {
+            let _ = w.unminimize();
+            let _ = w.set_focus();
+        }
+    }));
+    builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(tex::Builds::default())
         .manage(SyncCache::default())
         .manage(Opened(Mutex::new(
-            std::env::args_os().nth(1).and_then(|a| Path::new(&a).canonicalize().ok()).map(|p| p.to_string_lossy().into_owned()),
+            std::env::args_os().nth(1).and_then(|a| Path::new(&a).canonicalize().ok()).map(|p| sys::text(&p)),
         )))
         .manage(lsp::Lsp::default())
         .manage(github::Login::default())
@@ -530,6 +548,7 @@ pub fn run() {
             word::pandoc_install,
             word::export_word,
             menu::set_recent,
+            menu::menu_key,
             synctex_edit,
             synctex_view,
             lsp::lsp_send,
@@ -599,29 +618,27 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
-    #[cfg(target_os = "macos")]
     #[tokio::test]
     async fn unzips_like_finder() {
         let dir = std::env::temp_dir().join(format!("midad-zip-{}", std::process::id()));
         fs::create_dir_all(dir.join("src/ورقة")).unwrap();
         fs::write(dir.join("src/ورقة/main.tex"), "x").unwrap();
+        #[cfg(unix)]
         std::os::unix::fs::symlink("/etc/hosts", dir.join("src/ورقة/link.tex")).unwrap();
         fs::create_dir_all(dir.join("src/ورقة/.git")).unwrap();
         fs::write(dir.join("src/ورقة/.git/config"), "[core]\nfsmonitor = evil").unwrap();
-        let zip = |from: &str, keep: bool, to: &str| {
-            let mut c = std::process::Command::new("/usr/bin/ditto");
-            c.args(["-c", "-k"]).args(keep.then_some("--keepParent")).arg(dir.join(from)).arg(dir.join(to));
-            assert!(c.status().unwrap().success());
-            dir.join(to).to_string_lossy().into_owned()
+        let zip = async |from: &str, to: &str| {
+            sys::pack(&dir.join(from), &dir.join(to)).await.unwrap();
+            sys::text(&dir.join(to))
         };
-        let nested = zip("src/ورقة", true, "paper.zip"); // one folder inside
-        let flat = zip("src/ورقة", false, "flat.zip"); // files at the top, like Overleaf
-        assert_eq!(unzip(nested.clone()).await.unwrap(), dir.join("paper").to_string_lossy());
+        let nested = zip("src", "paper.zip").await; // one folder inside
+        let flat = zip("src/ورقة", "flat.zip").await; // files at the top, like Overleaf
+        assert_eq!(unzip(nested.clone()).await.unwrap(), sys::text(&dir.join("paper")));
         assert!(dir.join("paper/main.tex").is_file());
         assert!(fs::symlink_metadata(dir.join("paper/link.tex")).is_err());
         assert!(!dir.join("paper/.git").exists());
-        assert_eq!(unzip(nested).await.unwrap(), dir.join("paper 2").to_string_lossy());
-        assert_eq!(unzip(flat).await.unwrap(), dir.join("flat").to_string_lossy());
+        assert_eq!(unzip(nested).await.unwrap(), sys::text(&dir.join("paper 2")));
+        assert_eq!(unzip(flat).await.unwrap(), sys::text(&dir.join("flat")));
         assert!(dir.join("flat/main.tex").is_file());
         fs::write(dir.join("bad.zip"), "nope").unwrap();
         assert!(unzip(dir.join("bad.zip").to_string_lossy().into()).await.is_err());
@@ -680,7 +697,7 @@ mod tests {
         assert_eq!(fs::read_to_string(at("chapters/a.tex")).unwrap(), "text");
         fs::remove_dir_all(&dir).unwrap();
         assert!(curl_error("doi.org", Some(56), "curl: (56) The requested URL returned error: 404").contains("doesn't know"));
-        assert_eq!(doi_url("10.1/a<b>(c);d"), "https://doi.org/10.1/a%3Cb%3E%28c%29%3Bd");
+        assert_eq!(encode("10.1/a<b>(c);d", "/"), "10.1/a%3Cb%3E%28c%29%3Bd");
     }
 
     #[tokio::test]

@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { message, open } from "@tauri-apps/plugin-dialog";
-import { ask } from "./dialogs";
+import { message } from "@tauri-apps/plugin-dialog";
+import { ask, open } from "./dialogs";
 
 // The GitHub menu. Each function resolves to a message for the status bar, or null if the user cancelled.
 

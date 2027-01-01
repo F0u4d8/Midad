@@ -11,8 +11,14 @@ use tauri_plugin_opener::OpenerExt;
 const GITHUB: &str = "https://github.com/F0u4d8/Midad";
 const PLUGIN_DOCS: &str = "https://github.com/F0u4d8/Midad/blob/main/docs/plugins.md";
 
+/// Windows calls some things differently (workbench.ts does the same for the command palette).
+fn local(text: &str) -> String {
+    if cfg!(windows) { text.replace("Finder", "File Explorer") } else { text.into() }
+}
+
 /// A malformed shortcut (e.g. from a plugin) drops the shortcut, never the item or the app.
 fn item(app: &AppHandle, id: &str, text: &str, key: Option<&str>) -> tauri::Result<MenuItem<tauri::Wry>> {
+    let text = &local(text);
     if let Some(k) = key {
         if let Ok(i) = MenuItemBuilder::with_id(id, text).accelerator(k).build(app) {
             return Ok(i);
@@ -31,17 +37,15 @@ pub fn build(app: &AppHandle, plugins: &[Command]) -> tauri::Result<()> {
         copyright: Some("MIT License".into()),
         ..Default::default()
     };
-    let app_menu = SubmenuBuilder::new(app, "Midad")
+    let mut app_menu = SubmenuBuilder::new(app, "Midad")
         .about(Some(about))
         .separator()
         .item(&i("settings", "Settings…", Some("CmdOrCtrl+,"))?)
-        .separator()
-        .services()
-        .separator()
-        .hide()
-        .hide_others()
-        .show_all()
-        .separator()
+        .separator();
+    if cfg!(target_os = "macos") {
+        app_menu = app_menu.services().separator().hide().hide_others().show_all().separator();
+    }
+    let app_menu = app_menu
         // Not the predefined Quit: that one ends the app without asking about unsaved text.
         .item(&i("quit", "Quit Midad", Some("CmdOrCtrl+Q"))?)
         .build()?;
@@ -78,6 +82,7 @@ pub fn build(app: &AppHandle, plugins: &[Command]) -> tauri::Result<()> {
         .close_window()
         .build()?;
 
+    let spelling = i("spelling", "Next Misspelled Word", Some("CmdOrCtrl+;"))?;
     let edit = SubmenuBuilder::new(app, "Edit")
         .item(&i("undo", "Undo", Some("CmdOrCtrl+Z"))?)
         .item(&i("redo", "Redo", Some("CmdOrCtrl+Shift+Z"))?)
@@ -94,7 +99,7 @@ pub fn build(app: &AppHandle, plugins: &[Command]) -> tauri::Result<()> {
         .separator()
         .item(&i("comment", "Toggle Comment", Some("CmdOrCtrl+/"))?)
         .item(&i("add-doi", "Add Citation…", Some("CmdOrCtrl+Shift+R"))?)
-        .item(&i("spelling", "Next Misspelled Word", Some("CmdOrCtrl+;"))?)
+        .item(&spelling)
         .separator()
         .item(&i("other-language", "Insert Arabic/English Text", Some("CmdOrCtrl+Shift+E"))?)
         .item(&i("flip-line", "Flip Line Direction", Some("CmdOrCtrl+Shift+D"))?)
@@ -129,6 +134,7 @@ pub fn build(app: &AppHandle, plugins: &[Command]) -> tauri::Result<()> {
         .fullscreen()
         .build()?;
 
+    let changes = i("changes", "Show Changes for Reviewers…", None)?;
     let review = SubmenuBuilder::new(app, "Review")
         .item(&i("note", "Add Note…", Some("CmdOrCtrl+Alt+M"))?)
         .separator()
@@ -138,7 +144,7 @@ pub fn build(app: &AppHandle, plugins: &[Command]) -> tauri::Result<()> {
         .separator()
         .item(&i("respond", "Respond to Reviewers…", None)?)
         .item(&i("quote", "Quote in Response…", None)?)
-        .item(&i("changes", "Show Changes for Reviewers…", None)?)
+        .item(&changes)
         .build()?;
 
     let github = SubmenuBuilder::new(app, "GitHub")
@@ -164,12 +170,16 @@ pub fn build(app: &AppHandle, plugins: &[Command]) -> tauri::Result<()> {
         .item(&i("help-plugins", "Writing Plugins…", None)?)
         .build()?;
 
-    let window = SubmenuBuilder::new(app, "Window")
-        .minimize()
-        .maximize()
-        .separator()
-        .bring_all_to_front()
-        .build()?;
+    if cfg!(windows) { // see mac.rs and changes.rs
+        edit.remove(&spelling)?;
+        review.remove(&changes)?;
+    }
+
+    let mut window = SubmenuBuilder::new(app, "Window").minimize().maximize();
+    if cfg!(target_os = "macos") {
+        window = window.separator().bring_all_to_front();
+    }
+    let window = window.build()?;
 
     let help = SubmenuBuilder::new(app, "Help")
         .item(&i("help-github", "Midad on GitHub", None)?)
@@ -203,6 +213,12 @@ pub fn set_recent(paths: Vec<String>, app: AppHandle, recent: tauri::State<'_, R
     fill().map_err(|e| e.to_string())
 }
 
+/// A shortcut pressed in the page (main.ts): on Windows, the menu never sees those.
+#[tauri::command]
+pub fn menu_key(id: String, app: AppHandle) {
+    on_event(&app, &id);
+}
+
 pub fn on_event(app: &AppHandle, id: &str) {
     match id {
         "quit" => match app.get_webview_window("main") {
@@ -232,9 +248,9 @@ pub fn on_event(app: &AppHandle, id: &str) {
 #[tauri::command]
 pub fn show_pdf(path: String, reveal: bool, app: AppHandle) -> Result<(), String> {
     if reveal {
-        app.opener().reveal_item_in_dir(&path)
+        app.opener().reveal_item_in_dir(crate::sys::native(&path))
     } else {
-        app.opener().open_path(&path, None::<&str>)
+        app.opener().open_path(crate::sys::native(&path).to_string_lossy(), None::<&str>)
     }
     .map_err(|e| e.to_string())
 }

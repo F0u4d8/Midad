@@ -1,10 +1,10 @@
-// Run: npm run build && npm run test:ui   (macOS; needs `npx playwright-core install webkit` once)
+// Run: npm run build && npm run test:ui   (on macOS needs `npx playwright-core install webkit` once; on Windows it uses Edge)
 import assert from "node:assert";
-import { execFile, execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import fs from "node:fs";
 import { after, before, describe, test } from "node:test";
-import { launch, start, stop, tool, until } from "./app.mjs";
+import { launch, start, stop, tool, until, WINDOWS, zip } from "./app.mjs";
 
 before(start);
 after(stop);
@@ -131,7 +131,7 @@ describe("Midad UI", { concurrency: 4 }, () => {
   test("opens a zip, a folder and a file handed over by Finder", async (t) => {
     const app = await launch(t, { "launch.tex": DOC, "src/main.tex": DOC, "other/chap.tex": "text\n", "bad.zip": "no" }, { opened: "launch.tex" });
     await app.shows("launch.tex");
-    execFileSync("/usr/bin/ditto", ["-c", "-k", app.at("src"), app.at("paper.zip")]);
+    zip(app.at("src"), app.at("paper.zip"));
     await app.drop("paper.zip");
     await app.shows("paper/main.tex");
     await app.drop("bad.zip");
@@ -376,7 +376,7 @@ describe("Midad UI", { concurrency: 4 }, () => {
     await until("marked", async () => (await marked()).join() === "\\oops" || (await marked()));
     assert.equal(app.builds.length, builds, "without building again");
     await app.click("main.tex");
-    await app.shows("main.tex");
+    await app.shows("p/main.tex");
     assert.deepEqual(await marked(), [], "not in another file");
   }, { timeout: 300_000 });
 
@@ -565,7 +565,7 @@ describe("Midad UI", { concurrency: 4 }, () => {
     assert.equal(await app.page.$eval(".cm-scroller", (e) => getComputedStyle(e).fontSize), "20px");
   });
 
-  test("spelling: underlines, corrects and learns", async (t) => {
+  test("spelling: underlines, corrects and learns", { skip: WINDOWS && "not on Windows yet" }, async (t) => {
     const app = await launch(t, { "a.tex": DOC.replace("Hello", "A sentense with \\label{sentense} and كلمةة and corecte.") });
     const marked = () => app.page.$$eval(".cm-misspelled", (e) => e.map((x) => x.textContent).join());
     await app.open("a.tex");
@@ -583,6 +583,23 @@ describe("Midad UI", { concurrency: 4 }, () => {
     await app.page.uncheck("input[name=spell-en]");
     await app.page.uncheck("input[name=spell-fr]");
     await until("off", async () => (await marked()) === "" || (await marked()));
+  });
+
+  test("Windows: menu shortcuts reach the menu, browser shortcuts do nothing", { skip: !WINDOWS }, async (t) => {
+    const app = await launch(t, { "a.tex": DOC });
+    await app.open("a.tex");
+    const side = () => app.page.$eval("#side", (e) => e.hidden);
+    await app.page.focus(".cm-content");
+    await app.page.keyboard.press("Control+Alt+s");
+    await until("hidden", side);
+    await app.page.keyboard.press("F5");
+    await wait(300);
+    assert.equal(await side(), true, "reloaded");
+    const builds = app.builds.length;
+    await app.page.keyboard.press("Control+b");
+    await until("built", () => app.builds.length === builds + 1);
+    await app.page.keyboard.press("Control+p");
+    await until("Go to File", () => app.page.$eval("#palette", (d) => d.open));
   });
 
   test("outline follows \\input and jumps to sections", async (t) => {
@@ -621,8 +638,9 @@ describe("Midad UI", { concurrency: 4 }, () => {
 
     await app.page.click(item("parts/two.tex"), { button: "right" });
     await app.contextMenu();
-    app.answers.push("Move to Trash");
-    await app.choose("Move to Trash");
+    const move = WINDOWS ? "Move to Recycle Bin" : "Move to Trash";
+    app.answers.push(move);
+    await app.choose(move);
     await app.shows("p/main.tex");
     await wait(AUTOSAVE);
     assert(!fs.existsSync(app.at("p/parts/two.tex")) && fs.existsSync(app.at("trashed-two.tex")));
