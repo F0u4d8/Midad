@@ -50,9 +50,15 @@ async function check(name, f) {
   }
 }
 const status = () => page.textContent("#status");
-/** Real key presses, which go to the window in front. */
+/** Real key presses, which go to the window in front. Held for a moment, as by a hand: SendKeys sometimes lets go of Ctrl too early. */
+const KEY = { Ctrl: 0x11, Alt: 0x12, B: 0x42, S: 0x53, F1: 0x70, F4: 0x73 };
 const press = (keys) => {
-  const front = powershell(`$s = New-Object -ComObject WScript.Shell; $s.AppActivate(${app.pid}); Start-Sleep -Milliseconds 300; $s.SendKeys('${keys}')`).trim();
+  const codes = keys.split("+").map((k) => KEY[k]);
+  const front = powershell(`
+    Add-Type -Name Keys -Namespace Midad -MemberDefinition '[DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, System.UIntPtr extra);'
+    (New-Object -ComObject WScript.Shell).AppActivate(${app.pid}); Start-Sleep -Milliseconds 300
+    foreach ($k in ${codes}) { [Midad.Keys]::keybd_event($k, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 30 }
+    foreach ($k in ${codes.toReversed()}) { [Midad.Keys]::keybd_event($k, 0, 2, [UIntPtr]::Zero) }`).trim();
   assert.equal(front, "True", "Windows didn't bring Midad to the front");
 };
 const sideHidden = () => page.$eval("#side", (e) => e.hidden);
@@ -85,25 +91,24 @@ await check("a file opened from File Explorer goes to the open window", async ()
   execFileSync(exe, [path.join(dir, "other.tex")], { timeout: 20_000 }); // ends at once: Midad is running
   await until("other.tex open", async () => /other\.tex$/.test(await page.getAttribute("#crumbs", "title")) || (await page.getAttribute("#crumbs", "title")));
 });
-// After the check above, which brings Midad's window to the front: Windows doesn't let a script do that.
 await check("menu shortcuts work, once each", async () => {
   await page.click(".cm-content");
   const before = await sideHidden();
-  press("^%s");
+  press("Ctrl+Alt+S");
   await until("sidebar toggled", async () => (await sideHidden()) !== before);
   await new Promise((done) => setTimeout(done, 500));
   assert.notEqual(await sideHidden(), before, "toggled twice");
-  press("^%s");
+  press("Ctrl+Alt+S");
   await until("sidebar back", async () => (await sideHidden()) === before);
-  press("^b");
+  press("Ctrl+B");
   await until("builds", async () => /Building/.test(await status()) || (await status()), 5000);
-  press("{F1}");
+  press("F1");
   await until("palette", () => page.$eval("#palette", (d) => d.open));
   await page.keyboard.press("Escape");
 });
 screenshot("screen.png");
 await check("closing the window ends Midad", async () => {
-  press("%{F4}");
+  press("Alt+F4");
   await until("ended", () => app.exitCode !== null);
 });
 app.kill();
