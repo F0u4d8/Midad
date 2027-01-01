@@ -1,14 +1,18 @@
 # Midad (مداد)
 
-A light, fast, open-source LaTeX editor. Rust core (Tauri), CodeMirror 6 editor, Lua plugins.
+A light, fast, open-source LaTeX editor for macOS and Windows. Rust core (Tauri), CodeMirror 6 editor, Lua plugins.
 
 ![Midad with a paper open: the activity bar, project files and outline on the left, tabs with the LaTeX source in the middle, the finished PDF on the right](docs/screenshot.png)
 
-## Install (macOS)
+## Install
 
-Download `Midad_<version>_aarch64.dmg` (Apple Silicon) from [Releases](https://github.com/F0u4d8/Midad/releases), open it and drag Midad to Applications. Everything is included: the [Tectonic](https://tectonic-typesetting.github.io) TeX engine and the [texlab](https://github.com/latex-lsp/texlab) language server ship inside the app. The first build of a document downloads the LaTeX packages it uses (internet needed once).
+Everything is included: the [Tectonic](https://tectonic-typesetting.github.io) TeX engine and the [texlab](https://github.com/latex-lsp/texlab) language server ship inside the app. The first build of a document downloads the LaTeX packages it uses (internet needed once).
 
-Midad isn't notarized by Apple yet, so the first launch is blocked: open **System Settings → Privacy & Security** and click **Open Anyway** (or run `xattr -dr com.apple.quarantine /Applications/Midad.app`).
+**macOS** (Apple Silicon): download `Midad_<version>_aarch64.dmg` from [Releases](https://github.com/F0u4d8/Midad/releases), open it and drag Midad to Applications. Midad isn't notarized by Apple yet, so the first launch is blocked: open **System Settings → Privacy & Security** and click **Open Anyway** (or run `xattr -dr com.apple.quarantine /Applications/Midad.app`).
+
+**Windows** (64-bit, from 0.5.0): download `Midad_<version>_x64-setup.exe` from [Releases](https://github.com/F0u4d8/Midad/releases) and run it. The installer isn't signed yet, so Windows may say "Windows protected your PC": click **More info**, then **Run anyway**. Spell checking and Show Changes for Reviewers aren't available on Windows yet.
+
+This page gives the Mac shortcuts. On Windows, `⌘` is `Ctrl`, `⇧` is `Shift` and `⌥` is `Alt`.
 
 ## Develop
 
@@ -20,9 +24,9 @@ npm run fetch-tools    # once: pinned Tectonic + texlab (checksum-verified) into
 npm run tauri dev      # run the app
 npm test               # frontend checks
 npx playwright-core install webkit   # once, for the UI tests
-npm run build && npm run test:ui     # drives the built UI in WebKit
+npm run build && npm run test:ui     # drives the built UI in WebKit (Edge on Windows)
 cd src-tauri && cargo test
-npm run tauri build    # Midad.app + .dmg in src-tauri/target/release/bundle/
+npm run tauri build    # Midad.app + .dmg (on Windows, the setup .exe) in src-tauri/target/release/bundle/
 ```
 
 The window is laid out like VS Code's: an activity bar (Explorer, Search, Review, GitHub), tabs, a panel with the problems and the build output, and a status bar. Every command is in the native menu bar and in the command palette (`F1`). Shortcuts: `⌘⇧O` open a project folder (file tree + main document), `⌘O` open a file, `⌘P` go to a file of the project, `⌘S` save, `⌘B` build (or the **Build** button above the PDF). Edits autosave after 1 s (you can turn that off in Settings, `⌘,`) and every save rebuilds the PDF (a running build is cancelled). If another program changed the file, Midad asks before overwriting it. Errors and warnings show as squiggles with gutter markers (`F8` next problem, `⌘⇧M` problems of the whole paper). Click the status bar (or `⌘⌥L`) for the full build log. Drag the bars between the panels to resize them (double-click a bar to reset it); the PDF grows to fit. The equation you are typing shows above it. Double-click a word in the PDF to select it in the source (`⌘`-click goes to the line); `⌘J` shows the cursor line in the PDF (SyncTeX).
@@ -33,7 +37,7 @@ Midad reopens your last project where you left it (File → Open Recent has the 
 
 ## Writing
 
-- **Spelling** in English, French and Arabic uses the macOS spell checker and skips commands and math. Right-click an underlined word for suggestions, or press `⌘;` for the next one.
+- **Spelling** (macOS only for now) in English, French and Arabic uses the macOS spell checker and skips commands and math. Right-click an underlined word for suggestions, or press `⌘;` for the next one.
 - **Outline:** the Explorer (`⌘⌥S` shows or hides the sidebar) lists the document's sections, following `\input`.
 - **Search:** the Search view looks through every file of the project; `⌘⌥F` searches the PDF.
 - **Citations:** `⌘⇧R` takes a title, an author or a DOI. It searches your [Zotero](https://www.zotero.org) library, [OpenAlex](https://openalex.org) and [Crossref](https://www.crossref.org), adds the entry from doi.org to your `.bib` file and inserts the `\cite`.
@@ -44,7 +48,7 @@ Midad reopens your last project where you left it (File → Open Recent has the 
 - **Templates:** File → New from Template has IEEE, Springer LNCS, Elsevier and thesis documents. New documents close the open project; to add a file to it, use the `+` in the sidebar.
 - **Arabic:** there are Arabic, mixed and Arabic/French thesis templates. `⌘⇧E` starts (and then leaves) text in the other language; `⌘⇧D` flips the direction of a line that starts with a word in the other language.
 - **Check Paper** (Review menu) lists what to fix before submitting: errors, undefined references, TODOs, figures and tables the text never mentions, labels used twice, and cited `.bib` entries with missing fields. Choose one to go there.
-- **Show Changes for Reviewers** (Review menu) makes a PDF that marks added and removed text since an earlier version: a commit of the paper's Git repository (each Sync with GitHub makes one), or an older `.tex` file. It uses [latexdiff](https://ctan.org/pkg/latexdiff), which Midad offers to download (0.3 MB) if you don't have it.
+- **Show Changes for Reviewers** (Review menu, macOS only for now) makes a PDF that marks added and removed text since an earlier version: a commit of the paper's Git repository (each Sync with GitHub makes one), or an older `.tex` file. It uses [latexdiff](https://ctan.org/pkg/latexdiff), which Midad offers to download (0.3 MB) if you don't have it.
 - **Export for Submission** (File menu) makes a zip with only the files the paper uses, plus the finished bibliography (`.bbl`), and shows the same list of problems first.
 - **Export as PDF** and **Export as Word** (File menu) save the paper where you choose. Word export uses [Pandoc](https://pandoc.org), which Midad offers to download (about 45 MB, checksum-verified) the first time. It keeps sections, equations (editable in Word), tables, figures, cross-references and citations, but uses Word's own layout rather than the journal's. Citations follow the paper's style (IEEE numbers, APA, Nature or author–year); for a journal's exact style, put its [`.csl` file](https://www.zotero.org/styles) beside the paper. TikZ drawings are left out.
 
@@ -59,7 +63,7 @@ These are in the **Review** menu.
 
 ## GitHub
 
-Open the paper's folder, then use the **GitHub** menu. GitHub support is optional: the first time you use it, Midad offers to download the [GitHub CLI](https://cli.github.com) (about 15 MB, checksum-verified), unless you already have it. Then it asks you to connect, with a code to enter on github.com. The GitHub CLI keeps your sign-in in the macOS keychain. Git itself comes from Apple's command line developer tools, which macOS offers to install if they're missing.
+Open the paper's folder, then use the **GitHub** menu. GitHub support is optional: the first time you use it, Midad offers to download the [GitHub CLI](https://cli.github.com) (about 15 MB, checksum-verified), unless you already have it. Then it asks you to connect, with a code to enter on github.com. The GitHub CLI keeps your sign-in in the macOS keychain or Windows Credential Manager. Git itself comes from Apple's command line developer tools, which macOS offers to install if they're missing; on Windows, install it from [git-scm.com](https://git-scm.com).
 
 - **Publish to GitHub** lists the files it will upload, then creates a private or public repository on your account.
 - **Sync** (`⌘⇧P`) saves, downloads what your co-authors changed, combines it with your changes and uploads the result. If you both changed the same lines, Midad asks whose to keep; the other version stays in the history.
@@ -69,7 +73,7 @@ Built PDFs and LaTeX's temporary files aren't uploaded. Any other new file in th
 
 ## Projects
 
-Open a project as a folder (`⌘⇧O`), a zip such as an Overleaf download, or a single `.tex` file (`⌘O`). You can also drop any of them on the window. A zip is extracted into a new folder next to it (without its `.git` folder, whose settings could run programs). In a folder, the sidebar lists its LaTeX files and images (right-click to create, rename or move to the Trash; click an image to preview it), and Midad builds the main document (the one nearest the top folder: `main.tex`, else the last edited file with `\documentclass`). Editing an `\input` chapter or the `.bib` file rebuilds the main document. To pin it explicitly, start a file with `% !TEX root = ../main.tex`. Try [`examples/project`](examples/project).
+Open a project as a folder (`⌘⇧O`), a zip such as an Overleaf download, or a single `.tex` file (`⌘O`). You can also drop any of them on the window. A zip is extracted into a new folder next to it (without its `.git` folder, whose settings could run programs). In a folder, the sidebar lists its LaTeX files and images (right-click to create, rename or move to the Trash or Recycle Bin; click an image to preview it), and Midad builds the main document (the one nearest the top folder: `main.tex`, else the last edited file with `\documentclass`). Editing an `\input` chapter or the `.bib` file rebuilds the main document. To pin it explicitly, start a file with `% !TEX root = ../main.tex`. Try [`examples/project`](examples/project).
 
 BibTeX (`\bibliography{...}`) works out of the box with Tectonic; `biblatex` needs [biber](https://github.com/plk/biber) 2.17 installed.
 
@@ -79,7 +83,7 @@ Documents build with Tectonic, which is based on XeTeX. Like Overleaf, Midad sti
 
 With TeX Live or MacTeX installed, Settings (`⌘,`) can switch to it instead. Midad then runs `latexmk` with pdfLaTeX, or XeLaTeX/LuaLaTeX if the document needs it (`% !TEX program = xelatex` decides explicitly). `minted` also needs "Let this project run programs while building", which is off by default and set per project: only allow it for projects you trust.
 
-The interface follows macOS light/dark mode.
+The interface follows the system's light/dark mode.
 
 ## Plugins
 
