@@ -45,7 +45,7 @@ fetch() { # <name> <url> <sha256>
   curl -fsSL --retry 3 "$2" -o "$tmp/$1.$zip"
   echo "$3  $tmp/$1.$zip" | $sha256 -c - >/dev/null || { echo "$1: checksum mismatch, refusing" >&2; exit 1; }
   case "$zip" in
-    zip) unzip -q "$tmp/$1.zip" "$1$exe" -d "$tmp" ;;
+    zip) (cd "$tmp" && "$SYSTEMROOT/System32/tar.exe" -xf "$1.zip" "$1$exe") ;; # Windows's tar reads zip files
     *) tar -xzf "$tmp/$1.$zip" -C "$tmp" "$1" ;;
   esac
   mv "$tmp/$1$exe" "$out"
