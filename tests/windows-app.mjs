@@ -23,7 +23,7 @@ fs.writeFileSync(path.join(dir, "ch/فصل.tex"), "% !TEX root = ../main.tex\nSe
 
 // Lets Playwright in. A policy, because WebView2 ignores the environment variable for administrators, as on GitHub.
 execFileSync("reg", ["add", "HKLM\\Software\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments", "/v", "midad.exe", "/d", "--remote-debugging-port=9222", "/f"]);
-const app = spawn(exe, [path.join(dir, "main.tex")]);
+const app = spawn(exe, [dir]);
 let browser;
 app.stderr.on("data", (d) => console.log(`midad: ${d}`));
 app.on("exit", (code) => console.log(`midad ended: ${code}`));
@@ -85,6 +85,8 @@ await check("menu shortcuts work, once each", async () => {
   assert.notEqual(await sideHidden(), before, "toggled twice");
   press("^%s");
   await until("sidebar back", async () => (await sideHidden()) === before);
+  press("^b");
+  await until("builds", async () => /Building/.test(await status()) || (await status()), 5000);
   press("{F1}");
   await until("palette", () => page.$eval("#palette", (d) => d.open));
   await page.keyboard.press("Escape");

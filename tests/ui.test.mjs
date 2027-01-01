@@ -585,6 +585,23 @@ describe("Midad UI", { concurrency: 4 }, () => {
     await until("off", async () => (await marked()) === "" || (await marked()));
   });
 
+  test("Windows: menu shortcuts reach the menu, browser shortcuts do nothing", { skip: !WINDOWS }, async (t) => {
+    const app = await launch(t, { "a.tex": DOC });
+    await app.open("a.tex");
+    const side = () => app.page.$eval("#side", (e) => e.hidden);
+    await app.page.focus(".cm-content");
+    await app.page.keyboard.press("Control+Alt+s");
+    await until("hidden", side);
+    await app.page.keyboard.press("F5");
+    await wait(300);
+    assert.equal(await side(), true, "reloaded");
+    const builds = app.builds.length;
+    await app.page.keyboard.press("Control+b");
+    await until("built", () => app.builds.length === builds + 1);
+    await app.page.keyboard.press("Control+p");
+    await until("Go to File", () => app.page.$eval("#palette", (d) => d.open));
+  });
+
   test("outline follows \\input and jumps to sections", async (t) => {
     const app = await launch(t, { ...PROJECT, "p/chapters/one.tex": "text\n\n\\subsection{Deep}\n" });
     await openProject(app);

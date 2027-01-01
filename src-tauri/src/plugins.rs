@@ -43,6 +43,7 @@ pub struct Snippet {
 #[derive(Serialize)]
 pub struct Info {
     snippets: Vec<Snippet>,
+    commands: Vec<Command>,
     errors: Vec<String>,
 }
 
@@ -173,7 +174,7 @@ impl Plugins {
     }
 
     pub fn info(&self) -> Info {
-        Info { snippets: self.snippets.clone(), errors: self.load_errors.clone() }
+        Info { snippets: self.snippets.clone(), commands: self.commands.clone(), errors: self.load_errors.clone() }
     }
 
     /// Run all handlers for `event`; returns their error messages.

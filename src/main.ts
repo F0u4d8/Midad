@@ -35,6 +35,7 @@ import type { Spot } from "./pdf";
 import type { LspDiagnostic } from "./lsp";
 import { isInside, magicRoot, resolveFrom, slashes } from "./paths";
 import { local, missing, onWindows } from "./platform";
+import { isBrowserKey, isShortcut } from "./shortcuts";
 import { emitPlugin, pluginSnippets, runPluginCommand, startPlugins } from "./plugins";
 import { doisOf, guessTitle, isAbout } from "./paper";
 import { fromCrossref, fromOpenAlex, fromZotero, merge, type Paper } from "./search";
@@ -44,7 +45,7 @@ import { openSettings, settings, store, stored } from "./settings";
 import "./split";
 import { checkSpelling, nextMisspelled, spelling } from "./spell";
 import { dark, light } from "./theme";
-import { showSide, startWorkbench, togglePanel } from "./workbench";
+import { commands, showSide, startWorkbench, togglePanel } from "./workbench";
 
 // "./templates/thesis.tex" -> text; File → New from Template opens it with the id "template-thesis".
 const templates = import.meta.glob<string>("./templates/*.tex", { query: "?raw", import: "default", eager: true });
@@ -1543,6 +1544,8 @@ const menuActions: Record<string, () => unknown> = {
   "zoom-out": () => zoom(1 / 1.1),
   "zoom-fit": () => zoom("fit"),
 };
+/** Menu shortcuts, and the plugins' once they have loaded: [menu item, key]. */
+const shortcuts = commands.filter((c) => c.shortcut && !missing(c.id)).map((c) => [c.id, c.shortcut]);
 const runMenu = (id: string) => void (document.querySelector("dialog[open]") || menuActions[id]?.()); // a dialog comes first
 listen<string>("menu", (e) => runMenu(e.payload));
 const palette = startWorkbench({
@@ -1561,6 +1564,7 @@ startPlugins({
   status: (id, text) => (text ? pluginStatus.set(id, text) : pluginStatus.delete(id), render()),
   notify: flash,
   command: runCommand,
+  shortcut: (id, key) => shortcuts.push([id, key]),
 }).then((errors) => errors.length && flash(errors.join("; ")));
 
 const LSP_SEVERITY = ["error", "error", "warning", "info", "hint"] as const;
@@ -1633,6 +1637,15 @@ document.addEventListener("focusin", ({ target }) => {
 });
 
 if (onWindows) {
+  // WebView2 keeps key presses from the menu: hand it those it has a shortcut for.
+  window.addEventListener("keydown", (e) => {
+    const typing = e.getModifierState("AltGraph"); // AltGr counts as Ctrl+Alt
+    const id = typing || document.querySelector("dialog[open]") ? undefined : shortcuts.find(([, key]) => isShortcut(e, key))?.[0];
+    if (!id && !isBrowserKey(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (id) void invoke("menu_key", { id });
+  }, true);
   for (const el of document.querySelectorAll<HTMLElement>("[title], small")) {
     if (el.title) el.title = local(el.title);
     if (el.ariaLabel) el.ariaLabel = local(el.ariaLabel);

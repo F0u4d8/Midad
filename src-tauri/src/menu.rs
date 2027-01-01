@@ -213,6 +213,12 @@ pub fn set_recent(paths: Vec<String>, app: AppHandle, recent: tauri::State<'_, R
     fill().map_err(|e| e.to_string())
 }
 
+/// A shortcut pressed in the page (main.ts): on Windows, the menu never sees those.
+#[tauri::command]
+pub fn menu_key(id: String, app: AppHandle) {
+    on_event(&app, &id);
+}
+
 pub fn on_event(app: &AppHandle, id: &str) {
     match id {
         "quit" => match app.get_webview_window("main") {

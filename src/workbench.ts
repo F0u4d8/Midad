@@ -34,10 +34,10 @@ export function togglePanel(name: "problems" | "log") {
   }
 }
 
-type Command = { id: string; title: string; key: string };
+type Command = { id: string; title: string; key: string; shortcut: string };
 /** The menu's own titles and shortcuts, so the palette can't disagree with it. */
-const commands: Command[] = [...menuSource.matchAll(/i\("([\w-]+)", "([^"]+)", (?:Some\("([^"]+)"\)|None)\)/g)].map(([, id, title, key = ""]) => ({
-  id, title: id.startsWith("template-") ? `New from Template: ${title}` : local(title.replace(/…$/, "")),
+export const commands: Command[] = [...menuSource.matchAll(/i\("([\w-]+)", "([^"]+)", (?:Some\("([^"]+)"\)|None)\)/g)].map(([, id, title, key = ""]) => ({
+  id, shortcut: key, title: id.startsWith("template-") ? `New from Template: ${title}` : local(title.replace(/…$/, "")),
   key: onWindows ? key.replace("CmdOrCtrl", "Ctrl") : key.replace("CmdOrCtrl", "⌘").replace("Shift", "⇧").replace("Alt", "⌥").replace(/\+(?=.)/g, ""),
 }));
 

@@ -191,6 +191,7 @@ export async function launch(t, files = {}, { tex = false, opened = null } = {})
         { trigger: "frac", body: "\\frac{${1}}{${2}}" },
       ],
     }),
+    menu_key: ({ id }) => app.fire("menu", id),
     plugin_emit: (args) => (app.emitted.push(args), []),
     create_file({ path: p }) {
       fs.mkdirSync(path.dirname(p), { recursive: true });

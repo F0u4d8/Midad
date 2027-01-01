@@ -29,16 +29,18 @@ export async function startPlugins(ui: {
   status: (id: string, text: string | null) => void;
   notify: (text: string) => void;
   command: (name: string) => void;
+  shortcut: (id: string, key: string) => void;
 }): Promise<string[]> {
   await listen<{ id: string; text: string | null }>("plugin:status", (e) => ui.status(e.payload.id, e.payload.text));
   await listen<string>("plugin:notify", (e) => ui.notify(e.payload));
   await listen<string>("plugin:command", (e) => ui.command(e.payload));
-  const info = await invoke<{ snippets: Snippet[]; errors: string[] }>("plugin_info");
+  const info = await invoke<{ snippets: Snippet[]; commands?: { name: string; key: string | null }[]; errors: string[] }>("plugin_info");
   snippets = info.snippets.map((s) => ({
     trigger: s.trigger,
     block: s.body.includes("\n"),
     completion: snippetCompletion(s.body, { label: s.trigger, detail: s.detail ?? "snippet", type: "text" }),
   }));
+  for (const c of info.commands ?? []) if (c.key) ui.shortcut(`plugin:${c.name}`, c.key);
   return info.errors;
 }
 

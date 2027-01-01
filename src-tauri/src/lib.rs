@@ -548,6 +548,7 @@ pub fn run() {
             word::pandoc_install,
             word::export_word,
             menu::set_recent,
+            menu::menu_key,
             synctex_edit,
             synctex_view,
             lsp::lsp_send,
