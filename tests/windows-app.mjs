@@ -21,7 +21,9 @@ fs.mkdirSync(path.join(dir, "ch"), { recursive: true });
 fs.writeFileSync(path.join(dir, "main.tex"), "\\documentclass{article}\n\\begin{document}\n\\section{One}\\label{sec:one}\n\\input{ch/فصل}\n\\end{document}\n");
 fs.writeFileSync(path.join(dir, "ch/فصل.tex"), "% !TEX root = ../main.tex\nSee~\\ref{sec:one}. \\wrong\n");
 
-const app = spawn(exe, [path.join(dir, "main.tex")], { env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9222" } });
+// Lets Playwright in. A policy, because WebView2 ignores the environment variable for administrators, as on GitHub.
+execFileSync("reg", ["add", "HKLM\\Software\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments", "/v", "midad.exe", "/d", "--remote-debugging-port=9222", "/f"]);
+const app = spawn(exe, [path.join(dir, "main.tex")]);
 let browser;
 app.stderr.on("data", (d) => console.log(`midad: ${d}`));
 app.on("exit", (code) => console.log(`midad ended: ${code}`));
