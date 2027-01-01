@@ -50,7 +50,11 @@ async function check(name, f) {
   }
 }
 const status = () => page.textContent("#status");
-const press = (keys) => powershell(`$s = New-Object -ComObject WScript.Shell; [void]$s.AppActivate(${app.pid}); Start-Sleep -Milliseconds 300; $s.SendKeys('${keys}')`);
+/** Real key presses, which go to the window in front. */
+const press = (keys) => {
+  const front = powershell(`$s = New-Object -ComObject WScript.Shell; $s.AppActivate(${app.pid}); Start-Sleep -Milliseconds 300; $s.SendKeys('${keys}')`).trim();
+  assert.equal(front, "True", "Windows didn't bring Midad to the front");
+};
 const sideHidden = () => page.$eval("#side", (e) => e.hidden);
 
 await check("builds a paper with an Arabic folder and file name", async () => {
@@ -76,6 +80,12 @@ await check("a click in the PDF leads to the text", async () => {
   await until("main.tex open", async () => /main\.tex$/.test(await page.getAttribute("#crumbs", "title")) || (await page.getAttribute("#crumbs", "title")));
 });
 await page.screenshot({ path: path.join(shots, "page.png") });
+await check("a file opened from File Explorer goes to the open window", async () => {
+  fs.writeFileSync(path.join(dir, "other.tex"), "other\n");
+  execFileSync(exe, [path.join(dir, "other.tex")], { timeout: 20_000 }); // ends at once: Midad is running
+  await until("other.tex open", async () => /other\.tex$/.test(await page.getAttribute("#crumbs", "title")) || (await page.getAttribute("#crumbs", "title")));
+});
+// After the check above, which brings Midad's window to the front: Windows doesn't let a script do that.
 await check("menu shortcuts work, once each", async () => {
   await page.click(".cm-content");
   const before = await sideHidden();
@@ -90,11 +100,6 @@ await check("menu shortcuts work, once each", async () => {
   press("{F1}");
   await until("palette", () => page.$eval("#palette", (d) => d.open));
   await page.keyboard.press("Escape");
-});
-await check("a file opened from File Explorer goes to the open window", async () => {
-  fs.writeFileSync(path.join(dir, "other.tex"), "other\n");
-  execFileSync(exe, [path.join(dir, "other.tex")], { timeout: 20_000 }); // ends at once: Midad is running
-  await until("other.tex open", async () => /other\.tex$/.test(await page.getAttribute("#crumbs", "title")) || (await page.getAttribute("#crumbs", "title")));
 });
 screenshot("screen.png");
 await check("closing the window ends Midad", async () => {

@@ -274,7 +274,7 @@ mod tests {
         let (p, _) = host(r#"
             assert(not dofile and not loadfile and not load)
             midad.command("coroutine", function() coroutine.wrap(function() while true do end end)() end)
-            midad.command("memory", function() local t = {} while true do t[#t+1] = ("x"):rep(1e6) .. #t end end)
+            midad.command("memory", function() return #("x"):rep(1e9) end)
             midad.command("ok", function() return "ok" end)
             midad.command("pattern", function() return (("a"):rep(5000)):find(".-.-.-.-b") end)
         "#);
